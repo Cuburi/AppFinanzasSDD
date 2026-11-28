@@ -23,7 +23,7 @@ Every fix keeps financial behavior and API contracts unchanged.
 - [x] T3 — S3 — worker — Deudas. Commit: see git log (fix(ui): align the debt form and highlight remaining balances)
 - [x] T4 — S4, S5 — worker — Plantilla mobile labels/headers and reachable save. Commit: see git log (fix(ui): label template fields on mobile and add a top save action)
 - [x] T5 — S7 — worker — Bolsillos list first. Commit: see git log (fix(ui): show pocket balances before the pocket forms)
-- [ ] T6 — S1–S8 — parent — screenshot comparison 1440/390, full client suite, e2e, typecheck, build. Commit: —
+- [x] T6 — S1–S8 — parent — screenshot comparison 1440/390, full client suite, e2e, typecheck, build. Commit: see git log (test(e2e): open folded ledger filters before using them)
 
 Workers run one at a time: all units touch `client/src/styles.css`.
 
@@ -37,3 +37,4 @@ Workers run one at a time: all units touch `client/src/styles.css`.
 - L6 — T3: RED 4 failed/295 passed; GREEN client 299/299, typecheck 0. Status mapping OPEN→"Pendiente", PAID→"Pagada". Parent visual check found status/balance pills stretched full width; fixed with `justify-items: start` on `.debt-card` (payment disclosure kept full width); rechecked at 1440/390. Note: StatusPill aria-labels still start with English "Danger/Warning/Success" (pre-existing, follow-up).
 - L7 — T4: S5 option = top save action sharing submit, saving state and feedback (no overlay). RED 2 failed/299 passed; GREEN client 302/302, typecheck 0. Parent visual check at 390: top "Guardar plantilla", visible field labels, subtotal on its own line; mobile page 5773→7241 px (visible labels), desktop 2743→2809 px. Dev server restarted after a session restart.
 - L8 — T5: forms folded behind "Crear bolsillo", "Registrar ingreso externo", "Registrar retiro o gasto" (aria-expanded); duplicate "Balance" pill removed (same `pocket.balance` as "Saldo disponible"). RED 16 failed/287 passed; GREEN client 303/303, typecheck 0. Parent visual check at 390: first balance visible on load; mobile page 3555→1937 px, desktop 2132→1395 px.
+- L9 — T6: client 303/303, typecheck 0, build 0. E2E first run 6/9: three specs expected "Filtrar por categoría" visible on load, which S6 folded by default (intended change, not a regression); specs now open "Filtrar gastos" first as a user would → 9/9. Per-page visual checks recorded in L4–L8. Feature closed.

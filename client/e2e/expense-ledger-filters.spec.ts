@@ -31,6 +31,8 @@ test("filters expenses without changing balances and stays contained on mobile a
   await page.setViewportSize({ width: 320, height: 800 });
   await page.goto("/active-month");
   const ledger = page.getByRole("region", { name: "Movimientos del mes" });
+  // Filters are folded by default (RM-027 S6); open them as a user would.
+  await ledger.getByRole("button", { name: /^Filtrar gastos/ }).click();
   await expect(ledger.getByLabel("Filtrar por categoría")).toBeEnabled();
   const firstExpense = ledger.locator("article").filter({ hasText: "Compra en efectivo" });
   await expect(firstExpense.locator("time")).toHaveText("1/08/2026");
