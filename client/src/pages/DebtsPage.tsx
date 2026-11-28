@@ -4,9 +4,11 @@ import type { FormEvent } from "react";
 import { api } from "../lib/api";
 import { formatCop, parseAmountInput } from "../lib/money";
 import { Button, Card, FeedbackBanner, MoneyInput, SectionHeader, StatusPill } from "../components/ui";
-import type { DebtDirection, DebtView } from "../types";
+import type { DebtDirection, DebtStatus, DebtView } from "../types";
 
 const formatMoney = (amount: number, _currency: string) => formatCop(amount);
+
+const statusLabels: Record<DebtStatus, string> = { OPEN: "Pendiente", PAID: "Pagada" };
 
 const directionLabel = (direction: DebtDirection) => (direction === "I_OWE" ? "Yo debo" : "Me deben");
 
@@ -111,8 +113,8 @@ export const DebtsPage = () => {
 
       <Card aria-label="Crear deuda" className="stack-md">
         <h2>Crear deuda</h2>
-        <form className="row gap-sm wrap align-start" onSubmit={createDebt}>
-          <label className="field small-field">
+        <form className="debt-create-form" onSubmit={createDebt}>
+          <label className="field">
             <span>Dirección</span>
             <select value={direction} onChange={(event) => setDirection(event.target.value as DebtDirection)}>
               <option value="I_OWE">Yo debo a alguien</option>
@@ -123,11 +125,11 @@ export const DebtsPage = () => {
             <span>Contraparte</span>
             <input value={counterpartyName} onChange={(event) => setCounterpartyName(event.target.value)} required />
           </label>
-          <label className="field small-field">
+          <label className="field">
             <span>Monto total</span>
             <MoneyInput value={totalAmount} onValueChange={setTotalAmount} required />
           </label>
-          <label className="field small-field">
+          <label className="field">
             <span>Fecha de origen</span>
             <input type="date" value={originDate} onChange={(event) => setOriginDate(event.target.value)} required />
           </label>
@@ -151,18 +153,18 @@ export const DebtsPage = () => {
 
         <div className="stack-sm">
           {debts.map((debt) => (
-            <article className="budget-line align-start" key={debt.id}>
+            <article className="budget-line debt-card" key={debt.id}>
               <div className="stack-sm grow">
                 <div>
                   <strong>{debt.counterpartyName}</strong>
                   <p>{directionLabel(debt.direction)}</p>
                 </div>
                 <p>{debt.description ?? "Sin descripción"}</p>
-                <StatusPill tone={debtStatusTone(debt)} aria-label={`${debtStatusTone(debt) === "danger" ? "Danger" : debtStatusTone(debt) === "warning" ? "Warning" : "Success"}: ${directionLabel(debt.direction)} · ${debt.status}`}>
-                  Estado: {debt.status}
+                <StatusPill tone={debtStatusTone(debt)} aria-label={`${debtStatusTone(debt) === "danger" ? "Danger" : debtStatusTone(debt) === "warning" ? "Warning" : "Success"}: ${directionLabel(debt.direction)} · ${statusLabels[debt.status]}`}>
+                  Estado: {statusLabels[debt.status]}
                 </StatusPill>
                 <p>Total: {formatMoney(debt.totalAmount, debt.currency)}</p>
-                <StatusPill tone={debtBalanceTone(debt)} aria-label={`${debtBalanceTone(debt) === "warning" ? "Warning" : "Success"}: ${debtBalanceLabel(debt)} ${formatMoney(debt.remainingBalance, debt.currency)}`}>
+                <StatusPill className="debt-balance" tone={debtBalanceTone(debt)} aria-label={`${debtBalanceTone(debt) === "warning" ? "Warning" : "Success"}: ${debtBalanceLabel(debt)} ${formatMoney(debt.remainingBalance, debt.currency)}`}>
                   Saldo: {formatMoney(debt.remainingBalance, debt.currency)}
                 </StatusPill>
                 <div>
@@ -182,8 +184,10 @@ export const DebtsPage = () => {
               </div>
 
               {debt.status === "OPEN" ? (
-                <form className="row gap-sm wrap align-start" onSubmit={(event) => event.preventDefault()}>
-                  <label className="field small-field">
+                <details className="debt-payment-disclosure">
+                  <summary>Registrar pago</summary>
+                <form className="debt-payment-form" onSubmit={(event) => event.preventDefault()}>
+                  <label className="field">
                     <span>Monto del pago</span>
                     <MoneyInput
                       value={paymentAmounts[debt.id] ?? ""}
@@ -191,7 +195,7 @@ export const DebtsPage = () => {
                       required
                     />
                   </label>
-                  <label className="field small-field">
+                  <label className="field">
                     <span>Fecha de pago</span>
                     <input
                       type="date"
@@ -208,6 +212,7 @@ export const DebtsPage = () => {
                     Registrar pago
                   </Button>
                 </form>
+                </details>
               ) : null}
             </article>
           ))}

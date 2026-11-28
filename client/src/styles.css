@@ -2077,6 +2077,21 @@ body {
   .feedback-banner { transition: none; }
 }
 
+/* S3: debt capture and balances stay readable without opening payment fields. */
+.debt-create-form, .debt-payment-form { align-items: end; display: grid; gap: var(--space-3); grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.debt-create-form .field, .debt-payment-form .field { min-width: 0; width: auto; }
+.debt-create-form input, .debt-create-form select, .debt-payment-form input { min-width: 0; width: 100%; }
+.debt-card { display: grid; gap: var(--space-3); grid-template-columns: minmax(0, 1fr); justify-items: start; }
+.debt-card > .debt-payment-disclosure { justify-self: stretch; }
+.debt-card .debt-balance { align-self: start; font-size: 1.5rem; font-weight: 800; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.debt-payment-disclosure { border-top: 1px solid var(--color-border); padding-top: var(--space-2); min-width: 0; }
+.debt-payment-disclosure > summary { color: var(--color-primary); cursor: pointer; font-weight: 700; min-height: 44px; align-content: center; }
+.debt-payment-disclosure > summary:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 3px; }
+.debt-payment-disclosure[open] > summary { margin-bottom: var(--space-3); }
+@media (max-width: 760px) {
+  .debt-create-form, .debt-payment-form { grid-template-columns: minmax(0, 1fr); }
+}
+
 /* S1: single final mobile movement layout, after the Prototype D cascade. */
 @media (max-width: 600px) {
   .active-month-dashboard .monthly-ledger-row {
