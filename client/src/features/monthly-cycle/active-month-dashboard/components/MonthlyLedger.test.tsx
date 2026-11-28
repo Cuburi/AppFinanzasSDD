@@ -33,6 +33,22 @@ const days: LedgerDay[] = [{
 afterEach(cleanup);
 
 describe("MonthlyLedger", () => {
+  it("folds filters and keeps the applied count and reset visible when folded", async () => {
+    const user = userEvent.setup();
+    render(<MonthlyLedger days={days} expenseHistory={[]} status="ready" />);
+    const toggle = screen.getByRole("button", { name: "Filtrar gastos" });
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByLabelText("Desde")).not.toBeInTheDocument();
+    await user.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    fireEvent.change(screen.getByLabelText("Desde"), { target: { value: "2026-08-02" } });
+    await user.click(toggle);
+    expect(screen.getByText("Filtros aplicados: 1")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Limpiar filtros" }));
+    expect(screen.queryByText(/Filtros aplicados:/)).not.toBeInTheDocument();
+    expect(screen.getByText("Market groceries")).toBeInTheDocument();
+  });
+
   it("combines inclusive expense filters, excludes other movements, and restores the full ledger on reset", async () => {
     const user = userEvent.setup();
     const history = [
@@ -43,6 +59,7 @@ describe("MonthlyLedger", () => {
     const filterDays: LedgerDay[] = history.map((expense) => ({ key: expense.occurredAt.slice(0, 10), items: [{ kind: "entry", entry: entry(expense.id, expense.paymentMethod === "CASH" ? "CASH_EXPENSE" : "NON_CASH_EXPENSE", { occurredAt: expense.occurredAt, metadata: { description: expense.description, paymentMethod: expense.paymentMethod, isSystemEvent: false } }) }] }));
     filterDays[0].items.unshift({ kind: "entry", entry: entry("income", "MONTHLY_INCOME", { metadata: { description: "Salary", paymentMethod: null, isSystemEvent: false } }) });
     render(<MonthlyLedger days={filterDays} expenseHistory={history} status="ready" />);
+    await user.click(screen.getByRole("button", { name: "Filtrar gastos" }));
     expect(screen.getByText("Salary")).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText("Desde"), { target: { value: "2026-08-02" } });
     fireEvent.change(screen.getByLabelText("Hasta"), { target: { value: "2026-08-03" } });
@@ -72,6 +89,7 @@ describe("MonthlyLedger", () => {
 
   it("keeps expense filters disabled until classification data is available", () => {
     render(<MonthlyLedger days={days} expenseHistory={[]} expenseHistoryReady={false} status="ready" />);
+    fireEvent.click(screen.getByRole("button", { name: "Filtrar gastos" }));
     expect(screen.getByLabelText("Filtrar por categoría")).toBeDisabled();
     expect(screen.getByText("Market groceries")).toBeInTheDocument();
     expect(screen.getByText("Los filtros estarán disponibles cuando se cargue el historial de gastos.")).toBeInTheDocument();

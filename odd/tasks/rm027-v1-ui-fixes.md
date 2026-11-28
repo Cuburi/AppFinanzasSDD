@@ -18,7 +18,7 @@ Every fix keeps financial behavior and API contracts unchanged.
 
 ## Tasks
 
-- [ ] T1 — S1, S6 — worker — Mes activo (mobile movements, folded filters, status chip). Commit: —
+- [x] T1 — S1, S6 — worker — Mes activo (mobile movements, folded filters, status chip). Commit: see git log (fix(ui): make active-month movements readable on mobile)
 - [ ] T2 — S2, S8 — worker — Reportes (Spanish, COP, availability copy, neutral spend color, deviations first). Commit: —
 - [ ] T3 — S3 — worker — Deudas. Commit: —
 - [ ] T4 — S4, S5 — worker — Plantilla mobile labels/headers and reachable save. Commit: —
@@ -32,3 +32,4 @@ Workers run one at a time: all units touch `client/src/styles.css`.
 - L1 — User: "Okay ahora vamos con lo de la ui, verdad?" (v1.0 item 4: RM-027 diagnosis, then targeted fixes).
 - L2 — Diagnosis: 14 full-page screenshots (1440 and 390) of the running app against the dev database; explorer review plus parent spot check of S1 (confirmed letter-by-letter wrapping). Earlier audit: availability hero, template purpose and closure steps resolved; flat navigation and generic rows still valid; "Prototype D only documentation" and "deficits block closure" obsolete.
 - L3 — User selected all eight fixes (S1–S8) for v1.0. Left for later: full redesign, navigation taxonomy, global CSS/primitive refactor, new charts, closure cosmetic tweaks; credit cards handled by their own v1.0 item.
+- L4 — T1: RED 4 failed/293 passed; GREEN client 297/297, typecheck 0, visual-system contract 21/21. At 390 px movements readable (page 4199→3100 px); desktop rows unchanged. Parent spot-checked the after screenshot.

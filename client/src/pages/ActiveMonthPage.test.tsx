@@ -667,7 +667,7 @@ describe("ActiveMonthPage", () => {
     expect(financialSurface).toHaveTextContent("Efectivo disponible");
     expect(financialSurface).not.toHaveTextContent("Presupuesto utilizado");
     expect(within(financialSurface).getByRole("region", { name: "Disponible del mes" })).toHaveClass("financial-primary");
-    expect(within(financialSurface).getByRole("status", { name: "Success: Mes seguro" })).toBeInTheDocument();
+    expect(within(financialSurface).getByRole("status", { name: "Success: Disponible positivo" })).toBeInTheDocument();
     const heroDepth = financialSurface.querySelector(".financial-hero-depth");
     expect(heroDepth).toHaveAttribute("aria-hidden", "true");
     expect(heroDepth?.querySelector(".financial-month-pulse-line")).toBeInTheDocument();

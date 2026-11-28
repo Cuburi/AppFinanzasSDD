@@ -698,6 +698,7 @@ body { background: var(--color-bg); }
 .registration-slip-supporting-fields { border-bottom: 1px solid var(--color-border); grid-template-columns: repeat(2, minmax(0, 1fr)); padding-bottom: var(--space-3); }
 .registration-slip-supporting-fields .field { min-width: 0; }
 .registration-slip-actions { align-items: center; display: flex; flex-wrap: wrap; gap: var(--space-3); }
+
 .registration-slip-primary .registration-slip-actions .button:first-child { flex: 1 1 13rem; }
 .registration-slip-secondary { background: var(--color-surface); }
 .registration-slip-secondary .registration-slip-actions .button:first-child { flex: 0 1 auto; }
@@ -868,10 +869,6 @@ body { background: var(--color-bg); }
 .monthly-ledger-entry details[open] > .monthly-ledger-disclosure .monthly-ledger-disclosure-hide { display: inline; }
 
 @media (max-width: 390px) {
-  .monthly-ledger-row { grid-template-columns: minmax(0, 1fr) auto; }
-  .monthly-ledger-row time { grid-column: 1; }
-  .monthly-ledger-row div { grid-column: 1; }
-  .monthly-ledger-amount { grid-column: 2; grid-row: 1 / span 2; }
   .monthly-ledger-actions .button { width: 100%; }
 }
 
@@ -1065,8 +1062,6 @@ body {
   .financial-primary-value { font-size: clamp(2.5rem, 17vw, 3.5rem); }
   .dashboard-context-actions { align-items: flex-start; flex-direction: column; }
   .dashboard-context-actions .button { width: 100%; }
-  .monthly-ledger-row { grid-template-columns: minmax(0, 1fr); }
-  .monthly-ledger-amount { text-align: left; }
 }
 
 @media (max-width: 320px) {
@@ -1398,6 +1393,7 @@ body {
   color: var(--ww-lime);
   content: "+";
   font-size: 1.25rem;
+
   line-height: 1;
 }
 
@@ -1428,15 +1424,6 @@ body {
 }
 
 @media (max-width: 390px) {
-  .monthly-ledger-row {
-    grid-template-columns: 34px minmax(0, 1fr);
-  }
-
-  .monthly-ledger-amount {
-    grid-column: 2;
-    text-align: left;
-  }
-
   .monthly-ledger-details,
   .monthly-ledger-actions {
     margin-left: 0;
@@ -2088,4 +2075,22 @@ body {
 .dashboard-activity > .page > .feedback-banner { grid-column: 1 / -1; }
 @media (prefers-reduced-motion: reduce) {
   .feedback-banner { transition: none; }
+}
+
+/* S1: single final mobile movement layout, after the Prototype D cascade. */
+@media (max-width: 600px) {
+  .active-month-dashboard .monthly-ledger-row {
+    grid-template-columns: 34px minmax(0, 1fr);
+    gap: var(--space-2);
+    align-items: start;
+  }
+  .active-month-dashboard .monthly-ledger-icon { grid-column: 1; grid-row: 1 / span 2; }
+  .active-month-dashboard .monthly-ledger-summary {
+    grid-column: 2;
+    grid-row: 1;
+    overflow-wrap: normal;
+    word-break: normal;
+  }
+  .active-month-dashboard .monthly-ledger-summary strong { overflow-wrap: normal; word-break: normal; }
+  .active-month-dashboard .monthly-ledger-amount { grid-column: 2; grid-row: 2; text-align: left; }
 }
