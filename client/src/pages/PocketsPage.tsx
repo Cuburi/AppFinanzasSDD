@@ -41,6 +41,7 @@ const PocketFilterButtons = ({ currentFilter, onChange }: PocketFilterButtonsPro
 );
 
 export const PocketsPage = () => {
+  const [openActions, setOpenActions] = useState<Record<string, boolean>>({});
   const [filter, setFilter] = useState<PocketListFilter>("active");
   const [pockets, setPockets] = useState<SavingsPocket[]>([]);
   const [loading, setLoading] = useState(true);
@@ -291,6 +292,17 @@ export const PocketsPage = () => {
     <section className="page stack-lg pockets-page">
       <SectionHeader title="Bolsillos" description="Creá, fondeá y usá tus bolsillos sin perder el historial de cada movimiento." />
 
+      <div className="pockets-quick-actions" aria-label="Acciones de bolsillos">
+        {["Crear bolsillo","Registrar ingreso externo","Registrar retiro o gasto"].map((name, index) => (
+          <Button key={name} type="button" variant="secondary" aria-expanded={Boolean(openActions[name])}
+            aria-controls={`pockets-action-${index}`}
+            onClick={() => setOpenActions((current) => ({ ...current, [name]: !current[name] }))}>
+            {name}
+          </Button>
+        ))}
+      </div>
+
+      <div hidden={!openActions["Crear bolsillo"]} id="pockets-action-0">
       <Card aria-label="Crear bolsillo" className="stack-md pockets-create-card">
         <div className="pockets-card-heading">
           <div>
@@ -318,7 +330,10 @@ export const PocketsPage = () => {
         </form>
       </Card>
 
+      </div>
+
       <div className="pockets-action-grid">
+        <div hidden={!openActions["Registrar ingreso externo"]} id="pockets-action-1">
         <Card aria-label="Registrar ingreso externo" className="stack-md pockets-action-card pockets-deposit-card">
           <div className="pockets-card-heading">
             <div>
@@ -350,7 +365,9 @@ export const PocketsPage = () => {
             <Button disabled={loading || submitting || pockets.filter((pocket) => pocket.active).length === 0} type="submit">Registrar ingreso externo</Button>
           </form>
         </Card>
+        </div>
 
+        <div hidden={!openActions["Registrar retiro o gasto"]} id="pockets-action-2">
         <Card aria-label="Registrar retiro o gasto" className="stack-md pockets-action-card pockets-withdrawal-card">
           <div className="pockets-card-heading">
             <div>
@@ -382,6 +399,7 @@ export const PocketsPage = () => {
             <Button disabled={loading || submitting || pockets.filter((pocket) => pocket.active).length === 0} type="submit">Registrar retiro o gasto</Button>
           </form>
         </Card>
+        </div>
       </div>
 
       {message ? <FeedbackBanner tone="success">{message}</FeedbackBanner> : null}
@@ -421,9 +439,6 @@ export const PocketsPage = () => {
                 <div className="pocket-card-balance">
                   <span>Saldo disponible</span>
                   <strong>{formatMoney(pocket.balance)}</strong>
-                  <StatusPill tone={pocket.balance > 0 ? "success" : "neutral"} aria-label={`${pocket.balance > 0 ? "Success" : "Neutral"}: Balance ${formatMoney(pocket.balance)}`}>
-                    Balance: {formatMoney(pocket.balance)}
-                  </StatusPill>
                 </div>
                 <p className="pocket-card-goal">{pocket.goalAmount === null ? "Sin meta definida" : `Meta: ${formatMoney(pocket.goalAmount)}`}</p>
 
