@@ -1,6 +1,7 @@
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { fireEvent, cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { formatCop } from "../lib/money";
 import { ReportsPage } from "./ReportsPage";
 import type { BasicMonthlyReport, Month } from "../types";
 
@@ -105,48 +106,48 @@ describe("ReportsPage", () => {
   it("fetches and renders the basic report for the active month only", async () => {
     render(<ReportsPage />);
 
-    expect(screen.getByText("Loading active month report...")).toBeInTheDocument();
-    expect(await screen.findByRole("heading", { name: "Basic Reports" })).toBeInTheDocument();
+    expect(screen.getByText("Cargando reporte del mes...")).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Reportes" })).toBeInTheDocument();
     expect(apiMock.getActiveMonth).toHaveBeenCalledTimes(1);
     expect(apiMock.getBasicReport).toHaveBeenCalledWith("month-1");
     expect(screen.queryByRole("combobox", { name: /month/i })).not.toBeInTheDocument();
-    expect(screen.getByText("Active month: 2026-05 · ACTIVE")).toBeInTheDocument();
-    expect(within(screen.getByRole("region", { name: "Monthly income" })).getByText("$3200.00")).toBeInTheDocument();
-    expect(within(screen.getByRole("region", { name: "Available money" })).getByText("$850.00")).toBeInTheDocument();
-    expect(within(screen.getByRole("region", { name: "Cash balance" })).getByText("$120.00")).toBeInTheDocument();
-    expect(screen.getByText("Total planned: $2100.00")).toBeInTheDocument();
-    expect(screen.getByText("Cash spending: $75.00")).toBeInTheDocument();
-    expect(screen.getByText("Non-cash spending: $225.00")).toBeInTheDocument();
+    expect(screen.getByText("Periodo: Mayo 2026 · Mes abierto")).toBeInTheDocument();
+    expect(within(screen.getByRole("region", { name: "Ingresos del mes" })).getByText("$3.200 COP")).toBeInTheDocument();
+    expect(within(screen.getByRole("region", { name: "Disponible real" })).getByText("$850 COP")).toBeInTheDocument();
+    expect(within(screen.getByRole("region", { name: "Saldo en efectivo" })).getByText("$120 COP")).toBeInTheDocument();
+    expect(screen.getByText("Total planeado: $2.100 COP")).toBeInTheDocument();
+    expect(screen.getByText("Gastos en efectivo: $75 COP")).toBeInTheDocument();
+    expect(screen.getByText("Gastos sin efectivo: $225 COP")).toBeInTheDocument();
 
-    const topSpending = screen.getByRole("region", { name: "Top spending subcategories" });
+    const topSpending = screen.getByRole("region", { name: "Gastos por subcategoría" });
     expect(within(topSpending).getByText("Groceries")).toBeInTheDocument();
-    expect(within(topSpending).getByText("Living · $225.00")).toBeInTheDocument();
+    expect(within(topSpending).getByText("Living · $225 COP")).toBeInTheDocument();
 
-    const surplus = screen.getByRole("region", { name: "Surplus subcategories" });
+    const surplus = screen.getByRole("region", { name: "Saldos a favor del presupuesto" });
     expect(within(surplus).getByText("Savings")).toBeInTheDocument();
-    expect(within(surplus).getByText("Future · $300.00")).toBeInTheDocument();
+    expect(within(surplus).getByText("Future · $300 COP")).toBeInTheDocument();
 
-    const deficit = screen.getByRole("region", { name: "Deficit subcategories" });
+    const deficit = screen.getByRole("region", { name: "Desvíos del presupuesto" });
     expect(within(deficit).getByText("Rent")).toBeInTheDocument();
-    expect(within(deficit).getByText("Home · -$50.00")).toBeInTheDocument();
+    expect(within(deficit).getByText("Home · $-50 COP")).toBeInTheDocument();
   });
 
   it("presents the report summary as accessible KPI cards without changing values", async () => {
     render(<ReportsPage />);
 
-    expect(await screen.findByRole("heading", { name: "Basic Reports" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Reportes" })).toBeInTheDocument();
 
-    const monthlyIncome = screen.getByRole("region", { name: "Monthly income" });
-    expect(within(monthlyIncome).getByText("$3200.00")).toBeInTheDocument();
-    expect(within(monthlyIncome).getByText("Positive trend")).toBeInTheDocument();
+    const monthlyIncome = screen.getByRole("region", { name: "Ingresos del mes" });
+    expect(within(monthlyIncome).getByText("$3.200 COP")).toBeInTheDocument();
+    expect(within(monthlyIncome).getByText("Tendencia positiva")).toBeInTheDocument();
 
-    const availableMoney = screen.getByRole("region", { name: "Available money" });
-    expect(within(availableMoney).getByText("$850.00")).toBeInTheDocument();
-    expect(within(availableMoney).getByText("Positive trend")).toBeInTheDocument();
+    const availableMoney = screen.getByRole("region", { name: "Disponible real" });
+    expect(within(availableMoney).getByText("$850 COP")).toBeInTheDocument();
+    expect(within(availableMoney).getByText("Tendencia positiva")).toBeInTheDocument();
 
-    const cashBalance = screen.getByRole("region", { name: "Cash balance" });
-    expect(within(cashBalance).getByText("$120.00")).toBeInTheDocument();
-    expect(within(cashBalance).getByText("Positive trend")).toBeInTheDocument();
+    const cashBalance = screen.getByRole("region", { name: "Saldo en efectivo" });
+    expect(within(cashBalance).getByText("$120 COP")).toBeInTheDocument();
+    expect(within(cashBalance).getByText("Tendencia positiva")).toBeInTheDocument();
   });
 
   it("marks negative dashboard balances as risk KPI cards", async () => {
@@ -161,13 +162,13 @@ describe("ReportsPage", () => {
 
     render(<ReportsPage />);
 
-    const availableMoney = await screen.findByRole("region", { name: "Available money" });
-    expect(within(availableMoney).getByText("-$25.00")).toBeInTheDocument();
-    expect(within(availableMoney).getByText("Negative trend")).toBeInTheDocument();
+    const availableMoney = await screen.findByRole("region", { name: "Disponible real" });
+    expect(within(availableMoney).getByText("$-25 COP")).toBeInTheDocument();
+    expect(within(availableMoney).getByText("Tendencia negativa")).toBeInTheDocument();
 
-    const cashBalance = screen.getByRole("region", { name: "Cash balance" });
-    expect(within(cashBalance).getByText("-$10.00")).toBeInTheDocument();
-    expect(within(cashBalance).getByText("Negative trend")).toBeInTheDocument();
+    const cashBalance = screen.getByRole("region", { name: "Saldo en efectivo" });
+    expect(within(cashBalance).getByText("$-10 COP")).toBeInTheDocument();
+    expect(within(cashBalance).getByText("Tendencia negativa")).toBeInTheDocument();
   });
 
   it("shows empty report states when the active month has no report rows", async () => {
@@ -175,11 +176,11 @@ describe("ReportsPage", () => {
 
     render(<ReportsPage />);
 
-    const monthlyIncome = await screen.findByRole("region", { name: "Monthly income" });
-    expect(within(monthlyIncome).getByText("$0.00")).toBeInTheDocument();
-    expect(screen.getByText("No spending recorded for this active month.")).toBeInTheDocument();
-    expect(screen.getByText("No surplus subcategories for this active month.")).toBeInTheDocument();
-    expect(screen.getByText("No deficit subcategories for this active month.")).toBeInTheDocument();
+    const monthlyIncome = await screen.findByRole("region", { name: "Ingresos del mes" });
+    expect(within(monthlyIncome).getByText("$0 COP")).toBeInTheDocument();
+    expect(screen.getByText("Todavía no hay gastos registrados en este mes.")).toBeInTheDocument();
+    expect(screen.getByText("No hay saldos a favor del presupuesto en este mes.")).toBeInTheDocument();
+    expect(screen.getByText("No hay subcategorías sobrepasadas del presupuesto.")).toBeInTheDocument();
   });
 
   it("does not request a report when there is no active month", async () => {
@@ -187,8 +188,33 @@ describe("ReportsPage", () => {
 
     render(<ReportsPage />);
 
-    expect(await screen.findByText("There is no active month to report yet.")).toBeInTheDocument();
+    expect(await screen.findByText("Todavía no hay un mes abierto para consultar.")).toBeInTheDocument();
     expect(apiMock.getBasicReport).not.toHaveBeenCalled();
+  });
+
+  it("prioritizes deviations and keeps long supporting lists expandable", async () => {
+    const rows = Array.from({ length: 8 }, (_, i) => ({ ...report.topSpendingSubcategories[0], subcategoryId: String(i), subcategoryName: `Gasto ${i}` }));
+    apiMock.getBasicReport.mockResolvedValue({ ...report, topSpendingSubcategories: rows, surplusSubcategories: rows });
+    render(<ReportsPage />);
+    const deviations = await screen.findByRole("region", { name: "Desvíos del presupuesto" });
+    const spending = screen.getByRole("region", { name: "Gastos por subcategoría" });
+    expect(deviations.compareDocumentPosition(spending) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    for (const title of ["Gastos por subcategoría", "Saldos a favor del presupuesto"]) {
+      const region = screen.getByRole("region", { name: title });
+      const details = region.querySelector("details");
+      expect(details).not.toHaveAttribute("open");
+      fireEvent.click(within(region).getByText("Ver detalle (8)"));
+      expect(details).toHaveAttribute("open");
+      expect(within(region).getByText("Gasto 7")).toBeVisible();
+    }
+    expect(within(screen.getByRole("region", { name: "Ingresos del mes" })).getByText(formatCop(3200))).toBeInTheDocument();
+    expect(screen.getByText("Saldo inicial + ingresos − salidas netas. El presupuesto no se descuenta del disponible.")).toBeInTheDocument();
+  });
+
+  it("localizes a closed period", async () => {
+    apiMock.getBasicReport.mockResolvedValue({ ...report, summary: { ...report.summary, month: 10, status: "CLOSED" } });
+    render(<ReportsPage />);
+    expect(await screen.findByText("Periodo: Octubre 2026 · Mes cerrado")).toBeInTheDocument();
   });
 
   it("surfaces report loading errors", async () => {

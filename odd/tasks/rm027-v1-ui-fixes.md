@@ -19,7 +19,7 @@ Every fix keeps financial behavior and API contracts unchanged.
 ## Tasks
 
 - [x] T1 — S1, S6 — worker — Mes activo (mobile movements, folded filters, status chip). Commit: see git log (fix(ui): make active-month movements readable on mobile)
-- [ ] T2 — S2, S8 — worker — Reportes (Spanish, COP, availability copy, neutral spend color, deviations first). Commit: —
+- [x] T2 — S2, S8 — worker+parent — Reportes (Spanish, COP, availability copy, neutral spend color, deviations first). Commit: see git log (fix(ui): show reports in Spanish with COP amounts and deviations first)
 - [ ] T3 — S3 — worker — Deudas. Commit: —
 - [ ] T4 — S4, S5 — worker — Plantilla mobile labels/headers and reachable save. Commit: —
 - [ ] T5 — S7 — worker — Bolsillos list first. Commit: —
@@ -33,3 +33,4 @@ Workers run one at a time: all units touch `client/src/styles.css`.
 - L2 — Diagnosis: 14 full-page screenshots (1440 and 390) of the running app against the dev database; explorer review plus parent spot check of S1 (confirmed letter-by-letter wrapping). Earlier audit: availability hero, template purpose and closure steps resolved; flat navigation and generic rows still valid; "Prototype D only documentation" and "deficits block closure" obsolete.
 - L3 — User selected all eight fixes (S1–S8) for v1.0. Left for later: full redesign, navigation taxonomy, global CSS/primitive refactor, new charts, closure cosmetic tweaks; credit cards handled by their own v1.0 item.
 - L4 — T1: RED 4 failed/293 passed; GREEN client 297/297, typecheck 0, visual-system contract 21/21. At 390 px movements readable (page 4199→3100 px); desktop rows unchanged. Parent spot-checked the after screenshot.
+- L5 — T2: first worker run aborted mid-task; second worker stalled 30 min on a permission prompt (screenshots outside the worktree). Parent verified the partial edits: RED 7/8 failing against HEAD ReportsPage.tsx, GREEN 8/8; client 299/299, typecheck 0. Screenshot: Spanish copy, `$1.545.100 COP`, "Desvíos del presupuesto" first, long lists folded; desktop page 4170→1674 px. Later workers skip screenshots; the parent captures them.
