@@ -113,6 +113,52 @@ describe("TemplatePage", () => {
     expect(disclosure).not.toHaveAttribute("open");
   });
 
+  it("offers a top save action using the existing payload and feedback", async () => {
+    const user = userEvent.setup();
+    render(<TemplatePage />);
+    const topSave = await screen.findByRole("button", { name: "Guardar plantilla (arriba)" });
+    expect(topSave.compareDocumentPosition(screen.getByRole("article", { name: "Categoría Hogar" })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    await user.click(topSave);
+    await waitFor(() => expect(apiMock.updateTemplate).toHaveBeenCalledWith({ categories: [
+      { id: "cat-house", name: "Hogar", subcategories: [
+        { id: "sub-food", name: "Supermercado", plannedAmount: 300, defaultPocketId: null },
+      ] },
+    ] }));
+    expect(apiMock.updateTemplate).toHaveBeenCalledTimes(1);
+    expect(await screen.findByText(/Plantilla guardada/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Guardar plantilla" })).toBeEnabled();
+  });
+
+  it("shares pending state and errors between both save actions", async () => {
+    const user = userEvent.setup();
+    let rejectSave!: (error: Error) => void;
+    apiMock.updateTemplate.mockImplementationOnce(() => new Promise((_, reject) => { rejectSave = reject; }));
+    render(<TemplatePage />);
+    const top = await screen.findByRole("button", { name: "Guardar plantilla (arriba)" });
+    await user.click(top);
+    expect(top).toBeDisabled();
+    expect(top).toHaveTextContent("Guardando...");
+    expect(screen.getByRole("button", { name: "Guardando..." })).toBeDisabled();
+    await user.click(top);
+    expect(apiMock.updateTemplate).toHaveBeenCalledTimes(1);
+    rejectSave(new Error("No se pudo guardar"));
+    expect(await screen.findByText("No se pudo guardar")).toBeInTheDocument();
+    expect(top).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Guardar plantilla" })).toBeEnabled();
+  });
+
+  it("provides mobile label hooks for every editable subcategory field", async () => {
+    render(<TemplatePage />);
+    const name = await screen.findByLabelText("Subcategoría Supermercado");
+    for (const [control, text] of [
+      [name, "Subcategoría"],
+      [screen.getByLabelText("Monto planificado de Supermercado"), "Monto planificado"],
+      [screen.getByLabelText("Bolsillo por defecto (opcional)"), "Bolsillo por defecto (opcional)"],
+    ] as const) {
+      expect(control.closest("label")?.querySelector(".template-mobile-label")).toHaveTextContent(text);
+    }
+  });
+
   it("normalizes leading zeros in planned amounts", async () => {
     render(<TemplatePage />);
 

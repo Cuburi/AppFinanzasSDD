@@ -1927,6 +1927,11 @@ body {
   .template-structure-header, .template-category-header { grid-template-columns: 1fr; }
   .template-category-disclosure > summary { align-items: flex-start; padding: 16px; }
   .template-category-disclosure > summary .template-category-summary { min-width: 0; }
+  .template-structure-page .template-category-disclosure > summary { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
+  .template-structure-page .template-category-disclosure > summary::after { grid-column: 2; grid-row: 1 / span 2; align-self: center; }
+  .template-structure-page .template-category-disclosure > summary .template-category-summary { grid-column: 1; margin-left: 0; }
+  .template-structure-page .template-category-summary strong, .template-structure-page .template-total-kpi strong { white-space: nowrap; }
+  .template-structure-page .template-mobile-label { clip: auto; height: auto; margin: 0; overflow: visible; position: static; white-space: normal; width: auto; }
   .template-total-kpi { width: 100%; }
   .template-subcategory-columns { display: none; }
   .template-subcategory-row { gap: 8px; grid-template-columns: 1fr; padding: 12px; }
