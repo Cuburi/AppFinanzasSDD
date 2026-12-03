@@ -1954,7 +1954,7 @@ body {
 .pockets-create-form { grid-template-columns: minmax(0, 1.4fr) repeat(2, minmax(8rem, .7fr)) auto; }
 .pockets-create-form .small-field, .pockets-action-form .small-field { width: auto; }
 .pockets-create-form .button { white-space: nowrap; }
-.pockets-action-grid { display: grid; gap: 22px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.pockets-action-grid { display: grid; gap: 22px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 24rem), 1fr)); }
 .pockets-action-card { min-width: 0; }
 .pockets-deposit-card { border-top: 3px solid var(--color-primary); }
 .pockets-withdrawal-card { border-top: 3px solid var(--color-warning); }
