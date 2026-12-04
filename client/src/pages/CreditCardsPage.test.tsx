@@ -3,11 +3,14 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { CreditCardsPage } from "./CreditCardsPage";
-import type { CreditCardStatementSummaryListView, CreditCardView } from "../types";
+import { formatBusinessDate } from "../lib/businessDate";
+import type { CreditCardStatementSummaryListView, CreditCardStoredStatementView, CreditCardView } from "../types";
 
 const apiMock = vi.hoisted(() => ({
   getCreditCards: vi.fn(),
   getCurrentCreditCardStatements: vi.fn(),
+  getCreditCardStatements: vi.fn(),
+  registerCreditCardStatementPayment: vi.fn(),
   createCreditCard: vi.fn(),
   updateCreditCard: vi.fn(),
   activateCreditCard: vi.fn(),
@@ -16,26 +19,58 @@ const apiMock = vi.hoisted(() => ({
 
 vi.mock("../lib/api", () => ({ api: apiMock }));
 
+const longDate = (value: string) => formatBusinessDate(value, { day: "numeric", month: "short", year: "numeric" });
+
 const cards: CreditCardView[] = [
-  { id: "card-1", ownerId: "owner-1", issuer: "Visa", name: "Main card", limit: 2500, closingDay: 20, dueDay: 28, active: true },
-  { id: "card-2", ownerId: "owner-1", issuer: "Mastercard", name: "Travel card", limit: null, closingDay: 5, dueDay: 12, active: false },
+  { id: "card-1", ownerId: "owner-1", issuer: "Visa", name: "Principal", limit: 2_500_000, closingDay: 20, dueDay: 28, active: true },
+  { id: "card-2", ownerId: "owner-1", issuer: "Mastercard", name: "Viajes", limit: null, closingDay: 5, dueDay: 12, active: false },
 ];
+
+const pendingStatement: CreditCardStoredStatementView = {
+  id: "st-1",
+  creditCardId: "card-1",
+  periodStart: "2026-06-21",
+  periodEnd: "2026-07-20",
+  cutoffDate: "2026-07-20",
+  dueDate: "2026-07-28",
+  amount: 410_000,
+  paidAmount: 100_000,
+  remainingAmount: 310_000,
+  status: "PARTIAL",
+  payments: [{ id: "pay-1", amount: 100_000, paidAt: "2026-07-22", notes: "Primer abono" }],
+};
 
 const statements: CreditCardStatementSummaryListView = {
   estimation: "APP_ESTIMATED",
   cards: [
-    { creditCardId: "card-1", issuer: "Visa", name: "Main card", limit: 2500, closedStatement: { periodStart: "2026-06-21", periodEnd: "2026-07-20", cutoffDate: "2026-07-20", dueDate: "2026-07-28", amount: 410.5 }, inProgressCycle: { periodStart: "2026-07-21", periodEnd: "2026-08-20", cutoffDate: "2026-08-20", amount: 89.5 } },
-    { creditCardId: "card-2", issuer: "Mastercard", name: "Travel card", limit: null, closedStatement: { periodStart: "2026-06-06", periodEnd: "2026-07-05", cutoffDate: "2026-07-05", dueDate: "2026-07-12", amount: 89.5 }, inProgressCycle: { periodStart: "2026-07-06", periodEnd: "2026-08-05", cutoffDate: "2026-08-05", amount: 0 } },
+    {
+      creditCardId: "card-1",
+      issuer: "Visa",
+      name: "Principal",
+      limit: 2_500_000,
+      closedStatement: pendingStatement,
+      inProgressCycle: { periodStart: "2026-07-21", periodEnd: "2026-08-20", cutoffDate: "2026-08-20", amount: 90_000 },
+    },
+    {
+      creditCardId: "card-3",
+      issuer: "Amex",
+      name: "Compras",
+      limit: null,
+      closedStatement: { ...pendingStatement, id: "st-3", creditCardId: "card-3", amount: 50_000, paidAmount: 50_000, remainingAmount: 0, status: "PAID", payments: [] },
+      inProgressCycle: { periodStart: "2026-07-21", periodEnd: "2026-08-20", cutoffDate: "2026-08-20", amount: 10_000 },
+    },
+    {
+      creditCardId: "card-4",
+      issuer: "Visa",
+      name: "Reserva",
+      limit: null,
+      closedStatement: { ...pendingStatement, id: "st-4", creditCardId: "card-4", amount: 0, paidAmount: 0, remainingAmount: 0, status: "NO_CHARGES", payments: [] },
+      inProgressCycle: { periodStart: "2026-07-21", periodEnd: "2026-08-20", cutoffDate: "2026-08-20", amount: 0 },
+    },
   ],
 };
 
-const fillCardForm = async (user: ReturnType<typeof userEvent.setup>, form: HTMLElement, values = { issuer: "Amex", name: "Daily card", limit: "1000", closingDay: "10", dueDay: "20" }) => {
-  await user.type(within(form).getByLabelText("Issuer"), values.issuer);
-  await user.type(within(form).getByLabelText("Card name"), values.name);
-  await user.type(within(form).getByLabelText("Limit (optional)"), values.limit);
-  await user.type(within(form).getByLabelText("Closing day"), values.closingDay);
-  await user.type(within(form).getByLabelText("Due day"), values.dueDay);
-};
+const statementArticle = (name: string) => screen.getByRole("article", { name: `Extracto de ${name}` });
 
 describe("CreditCardsPage", () => {
   afterEach(cleanup);
@@ -44,119 +79,160 @@ describe("CreditCardsPage", () => {
     vi.clearAllMocks();
     apiMock.getCreditCards.mockResolvedValue(cards);
     apiMock.getCurrentCreditCardStatements.mockResolvedValue(statements);
+    apiMock.getCreditCardStatements.mockResolvedValue({ creditCardId: "card-1", statements: [pendingStatement] });
+    apiMock.registerCreditCardStatementPayment.mockResolvedValue({ ...pendingStatement, paidAmount: 410_000, remainingAmount: 0, status: "PAID" });
   });
 
-  it("renders backend-owned closed and in-progress totals as peer financial blocks", async () => {
+  it("shows each closed statement in Spanish with its status, paid and pending amounts, payments and in-progress cycle", async () => {
     render(<CreditCardsPage />);
 
-    const closedStatement = await screen.findByRole("region", { name: "Closed statement total" });
-    expect(within(closedStatement).getByText("$500.00")).toBeInTheDocument();
-    expect(within(closedStatement).getByText("Amount from 2 closed statement periods")).toBeInTheDocument();
-    expect(within(screen.getByRole("region", { name: "In-progress cycle total" })).getByText("$89.50")).toBeInTheDocument();
-    const breakdown = screen.getByRole("region", { name: "Statement breakdown by card" });
-    expect(within(breakdown).getByText("Closed statement: $410.50 · Jun 21, 2026 – Jul 20, 2026")).toBeInTheDocument();
-    expect(within(breakdown).getByText("Due date: Jul 28, 2026 · Cutoff: Jul 20, 2026")).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { level: 1, name: "Tarjetas de crédito" })).toBeInTheDocument();
+    expect(within(screen.getByRole("region", { name: "Pendiente por pagar" })).getByText("$310.000 COP")).toBeInTheDocument();
+    expect(within(screen.getByRole("region", { name: "Ciclo en curso" })).getByText("$100.000 COP")).toBeInTheDocument();
+
+    const principal = statementArticle("Principal");
+    expect(within(principal).getByText("Pago parcial")).toBeInTheDocument();
+    expect(within(principal).getByText("Extracto cerrado: $410.000 COP")).toBeInTheDocument();
+    expect(within(principal).getByText(`Periodo: ${longDate("2026-06-21")} – ${longDate("2026-07-20")}`)).toBeInTheDocument();
+    expect(within(principal).getByText(`Fecha límite de pago: ${longDate("2026-07-28")}`)).toBeInTheDocument();
+    expect(within(principal).getByText("Pagado: $100.000 COP · Pendiente: $310.000 COP")).toBeInTheDocument();
+    expect(within(principal).getByText(`${longDate("2026-07-22")} · $100.000 COP · Primer abono`)).toBeInTheDocument();
+    expect(within(principal).getByText(`Ciclo en curso: $90.000 COP · corta el ${longDate("2026-08-20")}`)).toBeInTheDocument();
+    expect(screen.queryByText(/statement|Closed|Due date|unavailable/i)).not.toBeInTheDocument();
   });
 
-  it("keeps successful statement data visible when the card list fails", async () => {
-    apiMock.getCreditCards.mockRejectedValue(new Error("Cards unavailable."));
+  it("offers payment only for statements with something left to pay", async () => {
     render(<CreditCardsPage />);
 
-    expect(await screen.findByRole("region", { name: "Closed statement total" })).toHaveTextContent("$500.00");
-    expect(screen.getByRole("alert")).toHaveTextContent("Cards unavailable.");
-    expect(screen.getByText("Statement data remains visible while card inventory could not load.")).toBeInTheDocument();
+    await screen.findByRole("article", { name: "Extracto de Principal" });
+    expect(within(statementArticle("Principal")).getByText("Registrar pago")).toBeInTheDocument();
+    expect(within(statementArticle("Compras")).getByText("Pagado")).toBeInTheDocument();
+    expect(within(statementArticle("Compras")).queryByText("Registrar pago")).not.toBeInTheDocument();
+    expect(within(statementArticle("Reserva")).getByText("Sin consumos")).toBeInTheDocument();
+    expect(within(statementArticle("Reserva")).queryByText("Registrar pago")).not.toBeInTheDocument();
   });
 
-  it("renders unavailable labels for missing or unparseable dates", async () => {
-    apiMock.getCurrentCreditCardStatements.mockResolvedValue({ estimation: "APP_ESTIMATED", cards: [{ ...statements.cards[0], closedStatement: { periodStart: "not-a-date", periodEnd: "", cutoffDate: "", dueDate: "not-a-date", amount: 125 }, inProgressCycle: { periodStart: "not-a-date", periodEnd: "", cutoffDate: "", amount: 0 } }] });
-    render(<CreditCardsPage />);
-
-    expect(await screen.findByText("Closed statement: $125.00 · unavailable")).toBeInTheDocument();
-    expect(screen.getByText("Due date: unavailable · Cutoff: unavailable")).toBeInTheDocument();
-  });
-
-  it("offers the create form in an empty state, creates a card, and refreshes cards and statements", async () => {
+  it("registers a statement payment with the typed amount, date and note, then refreshes", async () => {
     const user = userEvent.setup();
-    const created = { ...cards[0], id: "card-new", issuer: "Amex", name: "Daily card", limit: 1000, closingDay: 10, dueDay: 20 };
-    apiMock.getCreditCards.mockResolvedValueOnce([]).mockResolvedValueOnce([created]);
-    apiMock.getCurrentCreditCardStatements.mockResolvedValueOnce({ estimation: "APP_ESTIMATED", cards: [] }).mockResolvedValueOnce(statements);
-    apiMock.createCreditCard.mockResolvedValue(created);
     render(<CreditCardsPage />);
+    const principal = await screen.findByRole("article", { name: "Extracto de Principal" });
 
-    expect(await screen.findByText("No credit cards are registered yet.")).toBeInTheDocument();
-    const form = screen.getByRole("form", { name: "Create credit card" });
-    await fillCardForm(user, form);
-    await user.click(within(form).getByRole("button", { name: "Create card" }));
+    await user.click(within(principal).getByText("Registrar pago"));
+    await user.type(within(principal).getByLabelText("Monto del pago"), "310000");
+    await user.clear(within(principal).getByLabelText("Fecha del pago"));
+    await user.type(within(principal).getByLabelText("Fecha del pago"), "2026-07-25");
+    await user.type(within(principal).getByLabelText("Nota (opcional)"), "Saldo");
+    await user.click(within(principal).getByRole("button", { name: "Guardar pago" }));
 
-    expect(await screen.findByText("Credit card created.")).toBeInTheDocument();
-    expect(apiMock.createCreditCard).toHaveBeenCalledWith({ issuer: "Amex", name: "Daily card", limit: 1000, closingDay: 10, dueDay: 20 });
-    expect(apiMock.getCreditCards).toHaveBeenCalledTimes(2);
+    expect(apiMock.registerCreditCardStatementPayment).toHaveBeenCalledWith("st-1", { amount: 310_000, paidAt: "2026-07-25", notes: "Saldo" });
+    expect(await screen.findByText("Pago registrado. No cambia tu disponible del mes: el gasto ya se descontó al comprar.")).toBeInTheDocument();
     expect(apiMock.getCurrentCreditCardStatements).toHaveBeenCalledTimes(2);
   });
 
-  it("surfaces a create backend validation error without pretending success or losing the form", async () => {
+  it("rejects a payment above the pending balance without calling the API", async () => {
     const user = userEvent.setup();
-    apiMock.createCreditCard.mockRejectedValue(new Error("Issuer is required."));
     render(<CreditCardsPage />);
-    const form = await screen.findByRole("form", { name: "Create credit card" });
-    await fillCardForm(user, form);
-    await user.click(within(form).getByRole("button", { name: "Create card" }));
+    const principal = await screen.findByRole("article", { name: "Extracto de Principal" });
 
-    expect(await screen.findByRole("alert")).toHaveTextContent("Issuer is required.");
-    expect(screen.queryByText("Credit card created.")).not.toBeInTheDocument();
-    expect(within(form).getByLabelText("Issuer")).toHaveValue("Amex");
+    await user.click(within(principal).getByText("Registrar pago"));
+    await user.type(within(principal).getByLabelText("Monto del pago"), "310001");
+    await user.click(within(principal).getByRole("button", { name: "Guardar pago" }));
+
+    expect(await within(principal).findByText("El pago debe ser mayor que cero y no puede superar el saldo pendiente ($310.000 COP).")).toBeInTheDocument();
+    expect(apiMock.registerCreditCardStatementPayment).not.toHaveBeenCalled();
   });
 
-  it("edits a card and refreshes cards and statements", async () => {
+  it("shows the server error when a payment is rejected", async () => {
     const user = userEvent.setup();
-    const updated = { ...cards[0], issuer: "Visa Platinum", name: "Primary card", limit: 3000, closingDay: 21, dueDay: 29 };
-    apiMock.updateCreditCard.mockResolvedValue(updated);
-    apiMock.getCreditCards.mockResolvedValueOnce(cards).mockResolvedValueOnce([updated, cards[1]]);
+    apiMock.registerCreditCardStatementPayment.mockRejectedValueOnce(new Error("El pago supera el saldo pendiente del extracto."));
     render(<CreditCardsPage />);
-    const form = await screen.findByRole("form", { name: "Edit Main card" });
-    for (const [label, value] of Object.entries({ Issuer: "Visa Platinum", "Card name": "Primary card", "Limit (optional)": "3000", "Closing day": "21", "Due day": "29" })) {
-      const input = within(form).getByLabelText(label);
-      await user.clear(input);
-      await user.type(input, value);
-    }
-    await user.click(within(form).getByRole("button", { name: "Save changes" }));
+    const principal = await screen.findByRole("article", { name: "Extracto de Principal" });
 
-    expect(await screen.findByText("Credit card updated.")).toBeInTheDocument();
-    expect(apiMock.updateCreditCard).toHaveBeenCalledWith("card-1", { issuer: "Visa Platinum", name: "Primary card", limit: 3000, closingDay: 21, dueDay: 29 });
-    expect(apiMock.getCreditCards).toHaveBeenCalledTimes(2);
-    expect(apiMock.getCurrentCreditCardStatements).toHaveBeenCalledTimes(2);
+    await user.click(within(principal).getByText("Registrar pago"));
+    await user.type(within(principal).getByLabelText("Monto del pago"), "1000");
+    await user.click(within(principal).getByRole("button", { name: "Guardar pago" }));
+
+    expect(await screen.findByText("El pago supera el saldo pendiente del extracto.")).toBeInTheDocument();
+    expect(screen.queryByText(/Pago registrado/)).not.toBeInTheDocument();
   });
 
-  it("inactivates active cards and reactivates inactive cards with dedicated APIs and refreshes", async () => {
+  it("loads a card's statement history when it is opened", async () => {
     const user = userEvent.setup();
+    render(<CreditCardsPage />);
+    const principal = await screen.findByRole("article", { name: "Extracto de Principal" });
+
+    await user.click(within(principal).getByText("Ver historial"));
+
+    expect(apiMock.getCreditCardStatements).toHaveBeenCalledWith("card-1");
+    expect(await within(principal).findByText(`Corte ${longDate("2026-07-20")} · $410.000 COP · Pago parcial`)).toBeInTheDocument();
+  });
+
+  it("explains how to start when there are no cards and creates the first card", async () => {
+    const user = userEvent.setup();
+    apiMock.getCreditCards.mockResolvedValueOnce([]).mockResolvedValue([cards[0]]);
+    apiMock.getCurrentCreditCardStatements.mockResolvedValueOnce({ estimation: "APP_ESTIMATED", cards: [] }).mockResolvedValue(statements);
+    apiMock.createCreditCard.mockResolvedValue(cards[0]);
+    render(<CreditCardsPage />);
+
+    expect(await screen.findByText("Todavía no tenés tarjetas")).toBeInTheDocument();
+    const form = screen.getByRole("form", { name: "Crear tarjeta" });
+    await user.type(within(form).getByLabelText("Banco o emisor"), "Visa");
+    await user.type(within(form).getByLabelText("Nombre de la tarjeta"), "Principal");
+    await user.type(within(form).getByLabelText("Cupo (opcional)"), "2500000");
+    await user.type(within(form).getByLabelText("Día de corte"), "20");
+    await user.type(within(form).getByLabelText("Día de pago"), "28");
+    await user.click(within(form).getByRole("button", { name: "Crear tarjeta" }));
+
+    expect(apiMock.createCreditCard).toHaveBeenCalledWith({ issuer: "Visa", name: "Principal", limit: 2_500_000, closingDay: 20, dueDay: 28 });
+    expect(await screen.findByText("Tarjeta creada.")).toBeInTheDocument();
+  });
+
+  it("validates the card form in Spanish before calling the API", async () => {
+    const user = userEvent.setup();
+    render(<CreditCardsPage />);
+    const form = await screen.findByRole("form", { name: "Crear tarjeta" });
+
+    await user.click(within(form).getByRole("button", { name: "Crear tarjeta" }));
+
+    expect(await screen.findByText("Ingresá el emisor y el nombre de la tarjeta, un cupo mayor que cero si lo registrás, y días de corte y de pago entre 1 y 31.")).toBeInTheDocument();
+    expect(apiMock.createCreditCard).not.toHaveBeenCalled();
+  });
+
+  it("edits, deactivates and reactivates cards in Spanish and refreshes", async () => {
+    const user = userEvent.setup();
+    apiMock.updateCreditCard.mockResolvedValue(cards[0]);
     apiMock.inactivateCreditCard.mockResolvedValue({ ...cards[0], active: false });
     apiMock.activateCreditCard.mockResolvedValue({ ...cards[1], active: true });
     render(<CreditCardsPage />);
-    const activeForm = await screen.findByRole("form", { name: "Edit Main card" });
-    await user.click(within(activeForm).getByRole("button", { name: "Inactivate" }));
-    expect(await screen.findByText("Credit card inactivated.")).toBeInTheDocument();
-    expect(apiMock.inactivateCreditCard).toHaveBeenCalledWith("card-1");
 
-    const inactiveForm = screen.getByRole("form", { name: "Edit Travel card" });
-    await user.click(within(inactiveForm).getByRole("button", { name: "Reactivate" }));
-    expect(await screen.findByText("Credit card reactivated.")).toBeInTheDocument();
+    const principal = await screen.findByRole("article", { name: "Tarjeta Principal" });
+    expect(within(principal).getByText("Activa")).toBeInTheDocument();
+    expect(within(principal).getByText("Visa · Cupo: $2.500.000 COP · Corte día 20 · Pago día 28")).toBeInTheDocument();
+    expect(within(screen.getByRole("article", { name: "Tarjeta Viajes" })).getByText("Mastercard · Sin cupo registrado · Corte día 5 · Pago día 12")).toBeInTheDocument();
+
+    await user.click(within(principal).getByText("Editar tarjeta"));
+    const edit = within(principal).getByRole("form", { name: "Editar Principal" });
+    await user.clear(within(edit).getByLabelText("Nombre de la tarjeta"));
+    await user.type(within(edit).getByLabelText("Nombre de la tarjeta"), "Principal 2");
+    await user.click(within(edit).getByRole("button", { name: "Guardar cambios" }));
+    expect(apiMock.updateCreditCard).toHaveBeenCalledWith("card-1", { issuer: "Visa", name: "Principal 2", limit: 2_500_000, closingDay: 20, dueDay: 28 });
+    expect(await screen.findByText("Tarjeta actualizada.")).toBeInTheDocument();
+
+    await user.click(within(principal).getByRole("button", { name: "Desactivar" }));
+    expect(apiMock.inactivateCreditCard).toHaveBeenCalledWith("card-1");
+    expect(await screen.findByText("Tarjeta desactivada.")).toBeInTheDocument();
+
+    await user.click(within(screen.getByRole("article", { name: "Tarjeta Viajes" })).getByRole("button", { name: "Reactivar" }));
     expect(apiMock.activateCreditCard).toHaveBeenCalledWith("card-2");
-    expect(apiMock.getCreditCards).toHaveBeenCalledTimes(3);
-    expect(apiMock.getCurrentCreditCardStatements).toHaveBeenCalledTimes(3);
+    expect(await screen.findByText("Tarjeta reactivada.")).toBeInTheDocument();
   });
 
-  it("reports partial success when a saved mutation cannot refresh safe displayed data", async () => {
-    const user = userEvent.setup();
-    apiMock.createCreditCard.mockResolvedValue({ ...cards[0], id: "card-new" });
-    apiMock.getCreditCards.mockResolvedValueOnce([]).mockRejectedValueOnce(new Error("Refresh unavailable."));
-    apiMock.getCurrentCreditCardStatements.mockResolvedValueOnce({ estimation: "APP_ESTIMATED", cards: [] }).mockResolvedValueOnce(statements);
+  it("keeps statements visible when the card list fails and reports load errors in Spanish", async () => {
+    apiMock.getCreditCards.mockRejectedValue(new Error("Network down"));
     render(<CreditCardsPage />);
-    const form = await screen.findByRole("form", { name: "Create credit card" });
-    await fillCardForm(user, form);
-    await user.click(within(form).getByRole("button", { name: "Create card" }));
 
-    expect(await screen.findByText("Credit card created.")).toBeInTheDocument();
-    expect(screen.getByRole("alert")).toHaveTextContent("The credit card change was saved, but cards and statement periods could not be refreshed.");
-    expect(screen.getByText("No credit cards are registered yet.")).toBeInTheDocument();
+    expect(await screen.findByText("Network down")).toBeInTheDocument();
+    expect(screen.getByText("Los extractos siguen visibles aunque no se pudo cargar el listado de tarjetas.")).toBeInTheDocument();
+    expect(screen.getByRole("article", { name: "Extracto de Principal" })).toBeInTheDocument();
   });
 });

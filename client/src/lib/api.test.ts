@@ -692,3 +692,24 @@ describe("idempotent financial create headers", () => {
     expect(api).not.toHaveProperty("applyClosureAction");
   });
 });
+
+describe("credit card statement API", () => {
+  beforeEach(() => { vi.stubGlobal("fetch", vi.fn()); });
+  afterEach(() => { vi.unstubAllGlobals(); });
+
+  it("posts statement payments with an Idempotency-Key and reads card history", async () => {
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(new Response(JSON.stringify({ id: "st-1" }), { status: 201 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ creditCardId: "card-1", statements: [] }), { status: 200 }));
+
+    await api.registerCreditCardStatementPayment("st-1", { amount: 40000, paidAt: "2026-07-20", notes: null }, { idempotencyKey: "pay-1" });
+    expect(fetch).toHaveBeenNthCalledWith(1, "/api/credit-cards/statements/st-1/payments", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "Idempotency-Key": "pay-1" },
+      body: JSON.stringify({ amount: 40000, paidAt: "2026-07-20", notes: null }),
+    });
+
+    await expect(api.getCreditCardStatements("card-1")).resolves.toEqual({ creditCardId: "card-1", statements: [] });
+    expect(fetch).toHaveBeenNthCalledWith(2, "/api/credit-cards/card-1/statements");
+  });
+});
