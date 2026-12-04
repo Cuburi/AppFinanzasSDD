@@ -13,7 +13,7 @@ Goal (2026-11-26): reach a stable, frozen v1.0 to study, defend and include in a
 2b. [x] Implement the decided monthly-closure rule (PR #231).
 3. [x] RM-027 UI diagnosis (2026-11-27, `docs/product/rm027-ui-direction-audit.md`).
 3b. [x] RM-027 targeted fixes S1–S8 (`odd/tasks/rm027-v1-ui-fixes.md`).
-4. [ ] Credit cards: screen improvements and statement payments as one bounded piece of work.
+4. [ ] Credit cards: screen improvements and statement payments as one bounded piece of work (`odd/tasks/credit-card-statement-payments.md`; decided 2026-12-03: payment is a record only, A + B scope, history from now on).
 5. [ ] Freeze v1.0: README, seed/demo data (never personal data), screenshots or demo, architecture and decision docs.
 
 ### v1.1 (public roadmap, after v1.0)
