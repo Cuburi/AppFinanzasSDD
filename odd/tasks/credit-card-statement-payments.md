@@ -24,7 +24,7 @@ Current capability (2026-12-03): cards can be created, edited, inactivated and r
 
 ## Tasks
 
-- [ ] T1 — S3–S7 — worker — server: migration, snapshot, status, payment endpoint, history endpoint; tests; docs. Commit: —
+- [x] T1 — S3–S7 — inline (subagents unavailable) — server: migration, snapshot, status, payment endpoint, history endpoint; tests; docs. Commit: see git log (feat(credit-cards): freeze closed statements and register statement payments)
 - [ ] T2 — S1, S2, S3, S6, S7 — worker — client: Spanish screen, empty state, statement status/paid/remaining, "Registrar pago" form, history; tests. Commit: —
 - [ ] T3 — S1–S7 — parent/verify — independent verification (Risk item 1: new stored data), full suites, e2e, screenshots, user validation in dev. Commit: —
 
@@ -33,3 +33,4 @@ Current capability (2026-12-03): cards can be created, edited, inactivated and r
 - L1 — User: "okay vamos con el 5, que haremos ahí?" then "Lsito ya quedo, borra en local y arrancamos" (after merging PR #232).
 - L2 — User decisions: payment effect "Solo registro (recomendada)"; scope "A + B (recomendada)"; history "Desde que exista la función (recomendada)".
 - L3 — Out of scope: paying from a pocket, reconstructing past statements, card limits/available credit, interest, installments.
+- L4 — T1 inline: explorer and worker subagents reported "unavailable" (not retried). RED: statement-status test (module missing), use-case tests (missing exports), routes 5/11 failing; GREEN credit-cards unit 30/30. Statement periods/status now use the Bogotá business day (`todayInBogota`) instead of the server's UTC date. Payments lock the statement row (`SELECT … FOR UPDATE`) and the use-case guard checks the remaining balance under that lock; snapshot creation tolerates a concurrent first read (unique key + P2002 fallback). Migration `20261203000000_credit_card_statements` applied to dev only; `migrate diff` vs dev shows only the pre-existing backfill-table drift. New PostgreSQL test `credit-card-statements.postgres.integration.test.ts` passes 1/1 in a disposable `credit_card_statements_t1_*` schema (concurrent reads → one row, frozen amount, concurrent 200k+200k payments on 300k → one accepted, movements and monthly availability unchanged, other owner → 404); it was written after the implementation, so no separate RED. Server build 0; suite 385/388 — the 3 failures are the isolation guards (2 guided-closure + the new test), each passing isolated. Product doc `docs/product/credit-cards.md`.

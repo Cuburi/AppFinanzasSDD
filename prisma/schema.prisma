@@ -87,11 +87,41 @@ model CreditCard {
   dueDay     Int
   active     Boolean    @default(true)
   movements  Movement[]
+  statements CreditCardStatement[]
   createdAt  DateTime   @default(now())
   updatedAt  DateTime   @updatedAt
 
   @@unique([ownerId, name])
   @@index([ownerId, active])
+}
+
+/// A closed card statement frozen the first time it is seen closed; later expense edits never change `amount`.
+model CreditCardStatement {
+  id           String                       @id @default(cuid())
+  creditCardId String
+  creditCard   CreditCard                   @relation(fields: [creditCardId], references: [id], onDelete: Restrict)
+  periodStart  DateTime                     @db.Date
+  periodEnd    DateTime                     @db.Date
+  cutoffDate   DateTime                     @db.Date
+  dueDate      DateTime                     @db.Date
+  amount       Decimal                      @db.Decimal(12, 2)
+  payments     CreditCardStatementPayment[]
+  createdAt    DateTime                     @default(now())
+
+  @@unique([creditCardId, cutoffDate])
+}
+
+/// A payment to the bank for a statement. It is not a Movement: card expenses already reduced monthly availability.
+model CreditCardStatementPayment {
+  id          String              @id @default(cuid())
+  statementId String
+  statement   CreditCardStatement @relation(fields: [statementId], references: [id], onDelete: Cascade)
+  amount      Decimal             @db.Decimal(12, 2)
+  paidAt      DateTime            @db.Date
+  notes       String?
+  createdAt   DateTime            @default(now())
+
+  @@index([statementId])
 }
 
 model Month {
