@@ -672,7 +672,7 @@ export const ActiveMonthPage = () => {
   };
 
   const availabilityState = activeMonth?.availableMoney && activeMonth.availableMoney > 0
-    ? { label: "Mes seguro", tone: "success" as const }
+    ? { label: "Disponible positivo", tone: "success" as const }
     : activeMonth?.availableMoney && activeMonth.availableMoney < 0
       ? { label: "Disponible en negativo", tone: "danger" as const }
       : { label: "Sin disponible", tone: "neutral" as const };

@@ -698,6 +698,7 @@ body { background: var(--color-bg); }
 .registration-slip-supporting-fields { border-bottom: 1px solid var(--color-border); grid-template-columns: repeat(2, minmax(0, 1fr)); padding-bottom: var(--space-3); }
 .registration-slip-supporting-fields .field { min-width: 0; }
 .registration-slip-actions { align-items: center; display: flex; flex-wrap: wrap; gap: var(--space-3); }
+
 .registration-slip-primary .registration-slip-actions .button:first-child { flex: 1 1 13rem; }
 .registration-slip-secondary { background: var(--color-surface); }
 .registration-slip-secondary .registration-slip-actions .button:first-child { flex: 0 1 auto; }
@@ -868,10 +869,6 @@ body { background: var(--color-bg); }
 .monthly-ledger-entry details[open] > .monthly-ledger-disclosure .monthly-ledger-disclosure-hide { display: inline; }
 
 @media (max-width: 390px) {
-  .monthly-ledger-row { grid-template-columns: minmax(0, 1fr) auto; }
-  .monthly-ledger-row time { grid-column: 1; }
-  .monthly-ledger-row div { grid-column: 1; }
-  .monthly-ledger-amount { grid-column: 2; grid-row: 1 / span 2; }
   .monthly-ledger-actions .button { width: 100%; }
 }
 
@@ -1065,8 +1062,6 @@ body {
   .financial-primary-value { font-size: clamp(2.5rem, 17vw, 3.5rem); }
   .dashboard-context-actions { align-items: flex-start; flex-direction: column; }
   .dashboard-context-actions .button { width: 100%; }
-  .monthly-ledger-row { grid-template-columns: minmax(0, 1fr); }
-  .monthly-ledger-amount { text-align: left; }
 }
 
 @media (max-width: 320px) {
@@ -1398,6 +1393,7 @@ body {
   color: var(--ww-lime);
   content: "+";
   font-size: 1.25rem;
+
   line-height: 1;
 }
 
@@ -1428,15 +1424,6 @@ body {
 }
 
 @media (max-width: 390px) {
-  .monthly-ledger-row {
-    grid-template-columns: 34px minmax(0, 1fr);
-  }
-
-  .monthly-ledger-amount {
-    grid-column: 2;
-    text-align: left;
-  }
-
   .monthly-ledger-details,
   .monthly-ledger-actions {
     margin-left: 0;
@@ -1940,6 +1927,11 @@ body {
   .template-structure-header, .template-category-header { grid-template-columns: 1fr; }
   .template-category-disclosure > summary { align-items: flex-start; padding: 16px; }
   .template-category-disclosure > summary .template-category-summary { min-width: 0; }
+  .template-structure-page .template-category-disclosure > summary { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
+  .template-structure-page .template-category-disclosure > summary::after { grid-column: 2; grid-row: 1 / span 2; align-self: center; }
+  .template-structure-page .template-category-disclosure > summary .template-category-summary { grid-column: 1; margin-left: 0; }
+  .template-structure-page .template-category-summary strong, .template-structure-page .template-total-kpi strong { white-space: nowrap; }
+  .template-structure-page .template-mobile-label { clip: auto; height: auto; margin: 0; overflow: visible; position: static; white-space: normal; width: auto; }
   .template-total-kpi { width: 100%; }
   .template-subcategory-columns { display: none; }
   .template-subcategory-row { gap: 8px; grid-template-columns: 1fr; padding: 12px; }
@@ -1948,6 +1940,12 @@ body {
 
 /* Pockets separate creation, money flow, and maintenance without changing their ledger contracts. */
 .pockets-page { max-width: none; }
+.pockets-quick-actions { display: grid; gap: var(--space-2); grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.pockets-page [hidden] { display: none; }
+.pockets-action-grid:has(> [hidden]):not(:has(> div:not([hidden]))) { display: none; }
+@media (max-width: 760px) {
+  .pockets-quick-actions { grid-template-columns: minmax(0, 1fr); }
+}
 .pockets-card-heading { align-items: end; display: flex; gap: var(--space-3); justify-content: space-between; }
 .pockets-card-heading h2, .pocket-card h3, .pocket-card h4, .pocket-recent-movements h4 { letter-spacing: -.025em; margin: 0; }
 .pockets-card-heading > p { color: var(--color-text-muted); margin: 0; max-width: 34rem; }
@@ -1956,7 +1954,7 @@ body {
 .pockets-create-form { grid-template-columns: minmax(0, 1.4fr) repeat(2, minmax(8rem, .7fr)) auto; }
 .pockets-create-form .small-field, .pockets-action-form .small-field { width: auto; }
 .pockets-create-form .button { white-space: nowrap; }
-.pockets-action-grid { display: grid; gap: 22px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.pockets-action-grid { display: grid; gap: 22px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 24rem), 1fr)); }
 .pockets-action-card { min-width: 0; }
 .pockets-deposit-card { border-top: 3px solid var(--color-primary); }
 .pockets-withdrawal-card { border-top: 3px solid var(--color-warning); }
@@ -2088,4 +2086,37 @@ body {
 .dashboard-activity > .page > .feedback-banner { grid-column: 1 / -1; }
 @media (prefers-reduced-motion: reduce) {
   .feedback-banner { transition: none; }
+}
+
+/* S3: debt capture and balances stay readable without opening payment fields. */
+.debt-create-form, .debt-payment-form { align-items: end; display: grid; gap: var(--space-3); grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.debt-create-form .field, .debt-payment-form .field { min-width: 0; width: auto; }
+.debt-create-form input, .debt-create-form select, .debt-payment-form input { min-width: 0; width: 100%; }
+.debt-card { display: grid; gap: var(--space-3); grid-template-columns: minmax(0, 1fr); justify-items: start; }
+.debt-card > .debt-payment-disclosure { justify-self: stretch; }
+.debt-card .debt-balance { align-self: start; font-size: 1.5rem; font-weight: 800; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.debt-payment-disclosure { border-top: 1px solid var(--color-border); padding-top: var(--space-2); min-width: 0; }
+.debt-payment-disclosure > summary { color: var(--color-primary); cursor: pointer; font-weight: 700; min-height: 44px; align-content: center; }
+.debt-payment-disclosure > summary:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 3px; }
+.debt-payment-disclosure[open] > summary { margin-bottom: var(--space-3); }
+@media (max-width: 760px) {
+  .debt-create-form, .debt-payment-form { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* S1: single final mobile movement layout, after the Prototype D cascade. */
+@media (max-width: 600px) {
+  .active-month-dashboard .monthly-ledger-row {
+    grid-template-columns: 34px minmax(0, 1fr);
+    gap: var(--space-2);
+    align-items: start;
+  }
+  .active-month-dashboard .monthly-ledger-icon { grid-column: 1; grid-row: 1 / span 2; }
+  .active-month-dashboard .monthly-ledger-summary {
+    grid-column: 2;
+    grid-row: 1;
+    overflow-wrap: normal;
+    word-break: normal;
+  }
+  .active-month-dashboard .monthly-ledger-summary strong { overflow-wrap: normal; word-break: normal; }
+  .active-month-dashboard .monthly-ledger-amount { grid-column: 2; grid-row: 2; text-align: left; }
 }

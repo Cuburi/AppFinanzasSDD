@@ -58,7 +58,9 @@ describe("DebtsPage", () => {
     expect(await screen.findByRole("heading", { name: "Deudas" })).toBeInTheDocument();
     expect(screen.getByText("Laura")).toBeInTheDocument();
     expect(screen.getByText("Yo debo")).toBeInTheDocument();
-    expect(screen.getByText("Estado: OPEN")).toBeInTheDocument();
+    expect(screen.getByText("Estado: Pendiente")).toBeInTheDocument();
+    expect(screen.queryByText(/OPEN/)).not.toBeInTheDocument();
+    expect(screen.getByText("Saldo: $200.000 COP")).toBeVisible();
     expect(screen.getByText("Total: $300.000 COP")).toBeInTheDocument();
     expect(screen.getByText("Saldo: $200.000 COP")).toBeInTheDocument();
     expect(screen.getByText("Initial payment · $100.000 COP")).toBeInTheDocument();
@@ -69,8 +71,8 @@ describe("DebtsPage", () => {
 
     render(<DebtsPage />);
 
-    expect(await screen.findByRole("status", { name: "Danger: Yo debo · OPEN" })).toBeInTheDocument();
-    expect(screen.getByRole("status", { name: "Success: Yo debo · PAID" })).toBeInTheDocument();
+    expect(await screen.findByRole("status", { name: "Danger: Yo debo · Pendiente" })).toBeInTheDocument();
+    expect(screen.getByRole("status", { name: "Success: Yo debo · Pagada" })).toBeInTheDocument();
     expect(screen.getByRole("status", { name: "Warning: Saldo pendiente $200.000 COP" })).toBeInTheDocument();
     expect(screen.getByRole("status", { name: "Success: Saldo liquidado $0 COP" })).toBeInTheDocument();
   });
@@ -130,6 +132,9 @@ describe("DebtsPage", () => {
     const debtCard = (await screen.findByText("Laura")).closest("article");
     if (!debtCard) throw new Error("Missing debt card.");
 
+    expect(within(debtCard).getByLabelText("Monto del pago")).not.toBeVisible();
+    await user.click(within(debtCard).getByText("Registrar pago", { selector: "summary" }));
+    expect(within(debtCard).getByLabelText("Monto del pago")).toBeVisible();
     await user.type(within(debtCard).getByLabelText("Monto del pago"), "200000");
     await user.type(within(debtCard).getByLabelText("Fecha de pago"), "2026-05-22");
     await user.type(within(debtCard).getByLabelText("Notas del pago"), "Final payment");
@@ -143,7 +148,7 @@ describe("DebtsPage", () => {
       }),
     );
     expect(await screen.findByText("Pago registrado.")).toBeInTheDocument();
-    expect(within(debtCard).getByText("Estado: PAID")).toBeInTheDocument();
+    expect(within(debtCard).getByText("Estado: Pagada")).toBeInTheDocument();
     expect(within(debtCard).getByText("Saldo: $0 COP")).toBeInTheDocument();
   });
 
@@ -156,6 +161,9 @@ describe("DebtsPage", () => {
     const debtCard = (await screen.findByText("Laura")).closest("article");
     if (!debtCard) throw new Error("Missing debt card.");
 
+    expect(within(debtCard).getByLabelText("Monto del pago")).not.toBeVisible();
+    await user.click(within(debtCard).getByText("Registrar pago", { selector: "summary" }));
+    expect(within(debtCard).getByLabelText("Monto del pago")).toBeVisible();
     await user.type(within(debtCard).getByLabelText("Monto del pago"), "999999");
     await user.type(within(debtCard).getByLabelText("Fecha de pago"), "2026-05-22");
     await user.click(within(debtCard).getByRole("button", { name: "Registrar pago" }));
