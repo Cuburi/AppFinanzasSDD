@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { Button, Card, FeedbackBanner, MoneyInput, SectionHeader, StatusPill } from "../components/ui";
 import { formatCop, toMoneyInputValue } from "../lib/money";
@@ -114,6 +114,12 @@ const StatementPaymentForm = ({
   const [notes, setNotes] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  // One key per intended payment: a retry after a lost response reuses it so the server stores the payment once.
+  const idempotencyKey = useRef<string | null>(null);
+  const editPayment = (apply: () => void) => {
+    idempotencyKey.current = null;
+    apply();
+  };
 
   const submit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -125,14 +131,20 @@ const StatementPaymentForm = ({
 
     setSaving(true);
     setError(null);
+    idempotencyKey.current ??= globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random()}`;
     try {
-      await api.registerCreditCardStatementPayment(statement.id, { amount: value, paidAt, notes: notes.trim() === "" ? null : notes.trim() });
+      await api.registerCreditCardStatementPayment(
+        statement.id,
+        { amount: value, paidAt, notes: notes.trim() === "" ? null : notes.trim() },
+        { idempotencyKey: idempotencyKey.current },
+      );
     } catch (paymentError) {
       setError(errorMessage(paymentError, "No se pudo registrar el pago."));
       setSaving(false);
       return;
     }
     setSaving(false);
+    idempotencyKey.current = null;
     setAmount("");
     setNotes("");
     await onRegistered("Pago registrado. No cambia tu disponible del mes: el gasto ya se descontó al comprar.");
@@ -144,15 +156,15 @@ const StatementPaymentForm = ({
       <form aria-label={`Registrar pago del extracto de ${statement.cutoffDate}`} className="credit-card-form" onSubmit={submit}>
         <label className="field">
           <span>Monto del pago</span>
-          <MoneyInput disabled={saving} value={amount} onValueChange={setAmount} />
+          <MoneyInput disabled={saving} value={amount} onValueChange={(digits) => editPayment(() => setAmount(digits))} />
         </label>
         <label className="field">
           <span>Fecha del pago</span>
-          <input disabled={saving} type="date" value={paidAt} onChange={(event) => setPaidAt(event.target.value)} />
+          <input disabled={saving} type="date" value={paidAt} onChange={(event) => { const value = event.target.value; editPayment(() => setPaidAt(value)); }} />
         </label>
         <label className="field">
           <span>Nota (opcional)</span>
-          <input disabled={saving} maxLength={200} value={notes} onChange={(event) => setNotes(event.target.value)} />
+          <input disabled={saving} maxLength={200} value={notes} onChange={(event) => { const value = event.target.value; editPayment(() => setNotes(value)); }} />
         </label>
         <Button disabled={saving} type="submit">Guardar pago</Button>
       </form>
@@ -161,22 +173,32 @@ const StatementPaymentForm = ({
   );
 };
 
-const StatementHistory = ({ creditCardId }: { creditCardId: string }) => {
+/** Reloads whenever it is opened and when the statement it belongs to changes, so it never shows stale or failed data. */
+const StatementHistory = ({ creditCardId, version }: { creditCardId: string; version: string }) => {
+  const [open, setOpen] = useState(false);
   const [history, setHistory] = useState<Loadable<CreditCardStatementHistoryView> | null>(null);
 
-  const load = () => {
-    if (history) return;
-    setHistory(initialState());
+  useEffect(() => {
+    if (!open) return;
+    let ignore = false;
+    setHistory((current) => ({ data: current?.data ?? null, error: null, loading: true }));
     void api
       .getCreditCardStatements(creditCardId)
-      .then((data) => setHistory({ data, error: null, loading: false }))
-      .catch((error) => setHistory({ data: null, error: errorMessage(error, "No se pudo cargar el historial."), loading: false }));
-  };
+      .then((data) => {
+        if (!ignore) setHistory({ data, error: null, loading: false });
+      })
+      .catch((error) => {
+        if (!ignore) setHistory({ data: null, error: errorMessage(error, "No se pudo cargar el historial."), loading: false });
+      });
+    return () => {
+      ignore = true;
+    };
+  }, [creditCardId, open, version]);
 
   return (
-    <details className="credit-card-disclosure" onToggle={(event) => (event.currentTarget.open ? load() : undefined)}>
+    <details className="credit-card-disclosure" onToggle={(event) => setOpen(event.currentTarget.open)}>
       <summary>Ver historial</summary>
-      {history?.loading ? <p>Cargando historial...</p> : null}
+      {history?.loading && !history.data ? <p>Cargando historial...</p> : null}
       {history?.error ? <FeedbackBanner tone="error">{history.error}</FeedbackBanner> : null}
       {history?.data && history.data.statements.length === 0 ? <p>Todavía no hay extractos guardados para esta tarjeta.</p> : null}
       {history?.data?.statements.length ? (
@@ -250,7 +272,7 @@ const StatementCard = ({ summary, onRegistered }: { summary: CreditCardStatement
         </div>
       ) : null}
       {canPay ? <StatementPaymentForm onRegistered={onRegistered} statement={statement} /> : null}
-      <StatementHistory creditCardId={summary.creditCardId} />
+      <StatementHistory creditCardId={summary.creditCardId} version={`${statement.id}:${statement.paidAmount}:${statement.status}`} />
     </article>
   );
 };

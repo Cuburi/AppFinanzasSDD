@@ -126,7 +126,7 @@ describe("CreditCardsPage", () => {
     await user.type(within(principal).getByLabelText("Nota (opcional)"), "Saldo");
     await user.click(within(principal).getByRole("button", { name: "Guardar pago" }));
 
-    expect(apiMock.registerCreditCardStatementPayment).toHaveBeenCalledWith("st-1", { amount: 310_000, paidAt: "2026-07-25", notes: "Saldo" });
+    expect(apiMock.registerCreditCardStatementPayment).toHaveBeenCalledWith("st-1", { amount: 310_000, paidAt: "2026-07-25", notes: "Saldo" }, { idempotencyKey: expect.any(String) });
     expect(await screen.findByText("Pago registrado. No cambia tu disponible del mes: el gasto ya se descontó al comprar.")).toBeInTheDocument();
     expect(apiMock.getCurrentCreditCardStatements).toHaveBeenCalledTimes(2);
   });
@@ -236,5 +236,54 @@ describe("CreditCardsPage", () => {
     expect(await screen.findByText("Network down")).toBeInTheDocument();
     expect(screen.getByText("Los extractos siguen visibles aunque no se pudo cargar el listado de tarjetas.")).toBeInTheDocument();
     expect(screen.getByRole("article", { name: "Extracto de Principal" })).toBeInTheDocument();
+  });
+
+  it("retries a failed payment with the same Idempotency-Key and uses a new key for a different payment", async () => {
+    const user = userEvent.setup();
+    apiMock.registerCreditCardStatementPayment.mockRejectedValueOnce(new Error("La conexión se interrumpió."));
+    render(<CreditCardsPage />);
+    const principal = await screen.findByRole("article", { name: "Extracto de Principal" });
+
+    await user.click(within(principal).getByText("Registrar pago"));
+    await user.type(within(principal).getByLabelText("Monto del pago"), "1000");
+    await user.click(within(principal).getByRole("button", { name: "Guardar pago" }));
+    expect(await screen.findByText("La conexión se interrumpió.")).toBeInTheDocument();
+    apiMock.registerCreditCardStatementPayment.mockRejectedValueOnce(new Error("Otra vez sin conexión."));
+    await user.click(within(principal).getByRole("button", { name: "Guardar pago" }));
+    expect(await screen.findByText("Otra vez sin conexión.")).toBeInTheDocument();
+
+    const [first, retry] = apiMock.registerCreditCardStatementPayment.mock.calls;
+    expect(retry[2].idempotencyKey).toBe(first[2].idempotencyKey);
+
+    await user.type(within(principal).getByLabelText("Monto del pago"), "0");
+    await user.click(within(principal).getByRole("button", { name: "Guardar pago" }));
+    const changed = apiMock.registerCreditCardStatementPayment.mock.calls[2];
+    expect(changed[1].amount).toBe(10_000);
+    expect(changed[2].idempotencyKey).not.toBe(first[2].idempotencyKey);
+  });
+
+  it("retries a failed history load when reopened and reloads an open history after a payment", async () => {
+    const user = userEvent.setup();
+    apiMock.getCreditCardStatements.mockRejectedValueOnce(new Error("Historial no disponible."));
+    render(<CreditCardsPage />);
+    const principal = await screen.findByRole("article", { name: "Extracto de Principal" });
+
+    await user.click(within(principal).getByText("Ver historial"));
+    expect(await within(principal).findByText("Historial no disponible.")).toBeInTheDocument();
+    await user.click(within(principal).getByText("Ver historial"));
+    await user.click(within(principal).getByText("Ver historial"));
+    expect(await within(principal).findByText(`Corte ${longDate("2026-07-20")} · $410.000 COP · Pago parcial`)).toBeInTheDocument();
+    expect(apiMock.getCreditCardStatements).toHaveBeenCalledTimes(2);
+
+    apiMock.getCreditCardStatements.mockResolvedValue({ creditCardId: "card-1", statements: [{ ...pendingStatement, paidAmount: 410_000, remainingAmount: 0, status: "PAID" }] });
+    apiMock.getCurrentCreditCardStatements.mockResolvedValue({
+      ...statements,
+      cards: statements.cards.map((card) => (card.creditCardId === "card-1" ? { ...card, closedStatement: { ...pendingStatement, paidAmount: 410_000, remainingAmount: 0, status: "PAID" } } : card)),
+    });
+    await user.click(within(principal).getByText("Registrar pago"));
+    await user.type(within(principal).getByLabelText("Monto del pago"), "310000");
+    await user.click(within(principal).getByRole("button", { name: "Guardar pago" }));
+
+    expect(await within(statementArticle("Principal")).findByText(`Corte ${longDate("2026-07-20")} · $410.000 COP · Pagado`)).toBeInTheDocument();
   });
 });
