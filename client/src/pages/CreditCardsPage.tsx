@@ -201,20 +201,54 @@ const StatementCard = ({ summary, onRegistered }: { summary: CreditCardStatement
           <strong>{summary.name}</strong>
           <p>{summary.issuer}</p>
         </div>
-        <StatusPill tone={statusTones[statement.status]}>{statusLabels[statement.status]}</StatusPill>
+        <StatusPill aria-label={`Estado del extracto: ${statusLabels[statement.status]}`} tone={statusTones[statement.status]}>{statusLabels[statement.status]}</StatusPill>
       </div>
-      <p className="credit-card-amount">Extracto cerrado: {formatCop(statement.amount)}</p>
-      <p>Periodo: {formatDate(statement.periodStart)} – {formatDate(statement.periodEnd)}</p>
-      <p>Fecha límite de pago: {formatDate(statement.dueDate)}</p>
-      {statement.status !== "NO_CHARGES" ? <p>Pagado: {formatCop(statement.paidAmount)} · Pendiente: {formatCop(statement.remainingAmount)}</p> : null}
+      <div className="credit-card-figures">
+        <div aria-label="Extracto cerrado" className="credit-card-figure" role="group">
+          <span>Extracto cerrado</span>
+          <strong>{formatCop(statement.amount)}</strong>
+        </div>
+        {statement.status !== "NO_CHARGES" ? (
+          <>
+            <div aria-label="Pagado" className="credit-card-figure" role="group">
+              <span>Pagado</span>
+              <strong>{formatCop(statement.paidAmount)}</strong>
+            </div>
+            <div aria-label="Pendiente" className="credit-card-figure credit-card-figure-pending" role="group">
+              <span>Pendiente</span>
+              <strong>{formatCop(statement.remainingAmount)}</strong>
+            </div>
+          </>
+        ) : null}
+      </div>
+      <dl className="credit-card-facts">
+        <div>
+          <dt>Periodo</dt>
+          <dd>{formatDate(statement.periodStart)} – {formatDate(statement.periodEnd)}</dd>
+        </div>
+        <div>
+          <dt>Fecha límite de pago</dt>
+          <dd>{formatDate(statement.dueDate)}</dd>
+        </div>
+        <div>
+          <dt>Ciclo en curso</dt>
+          <dd>{formatCop(summary.inProgressCycle.amount)} · corta el {formatDate(summary.inProgressCycle.cutoffDate)}</dd>
+        </div>
+      </dl>
       {statement.payments.length ? (
-        <ul aria-label="Pagos del extracto" className="credit-card-history">
-          {statement.payments.map((payment) => (
-            <li key={payment.id}>{[formatDate(payment.paidAt), formatCop(payment.amount), payment.notes].filter(Boolean).join(" · ")}</li>
-          ))}
-        </ul>
+        <div className="stack-sm">
+          <p className="credit-card-subtitle">Pagos</p>
+          <ul aria-label="Pagos del extracto" className="credit-card-payments">
+            {statement.payments.map((payment) => (
+              <li key={payment.id}>
+                <span>{formatDate(payment.paidAt)}</span>
+                <span>{payment.notes ?? ""}</span>
+                <strong>{formatCop(payment.amount)}</strong>
+              </li>
+            ))}
+          </ul>
+        </div>
       ) : null}
-      <p>Ciclo en curso: {formatCop(summary.inProgressCycle.amount)} · corta el {formatDate(summary.inProgressCycle.cutoffDate)}</p>
       {canPay ? <StatementPaymentForm onRegistered={onRegistered} statement={statement} /> : null}
       <StatementHistory creditCardId={summary.creditCardId} />
     </article>
@@ -403,7 +437,7 @@ export const CreditCardsPage = () => {
                           {card.issuer} · {card.limit === null ? "Sin cupo registrado" : `Cupo: ${formatCop(card.limit)}`} · Corte día {card.closingDay} · Pago día {card.dueDay}
                         </p>
                       </div>
-                      <StatusPill tone={card.active ? "success" : "neutral"}>{card.active ? "Activa" : "Inactiva"}</StatusPill>
+                      <StatusPill aria-label={`Estado de la tarjeta: ${card.active ? "Activa" : "Inactiva"}`} tone={card.active ? "success" : "neutral"}>{card.active ? "Activa" : "Inactiva"}</StatusPill>
                     </div>
                     <details className="credit-card-disclosure">
                       <summary>Editar tarjeta</summary>

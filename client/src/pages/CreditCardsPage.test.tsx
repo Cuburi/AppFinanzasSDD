@@ -91,13 +91,15 @@ describe("CreditCardsPage", () => {
     expect(within(screen.getByRole("region", { name: "Ciclo en curso" })).getByText("$100.000 COP")).toBeInTheDocument();
 
     const principal = statementArticle("Principal");
-    expect(within(principal).getByText("Pago parcial")).toBeInTheDocument();
-    expect(within(principal).getByText("Extracto cerrado: $410.000 COP")).toBeInTheDocument();
-    expect(within(principal).getByText(`Periodo: ${longDate("2026-06-21")} – ${longDate("2026-07-20")}`)).toBeInTheDocument();
-    expect(within(principal).getByText(`Fecha límite de pago: ${longDate("2026-07-28")}`)).toBeInTheDocument();
-    expect(within(principal).getByText("Pagado: $100.000 COP · Pendiente: $310.000 COP")).toBeInTheDocument();
-    expect(within(principal).getByText(`${longDate("2026-07-22")} · $100.000 COP · Primer abono`)).toBeInTheDocument();
-    expect(within(principal).getByText(`Ciclo en curso: $90.000 COP · corta el ${longDate("2026-08-20")}`)).toBeInTheDocument();
+    expect(within(principal).getByRole("status", { name: "Estado del extracto: Pago parcial" })).toBeInTheDocument();
+    expect(within(within(principal).getByRole("group", { name: "Extracto cerrado" })).getByText("$410.000 COP")).toBeInTheDocument();
+    expect(within(within(principal).getByRole("group", { name: "Pagado" })).getByText("$100.000 COP")).toBeInTheDocument();
+    expect(within(within(principal).getByRole("group", { name: "Pendiente" })).getByText("$310.000 COP")).toBeInTheDocument();
+    expect(within(principal).getByText(`${longDate("2026-06-21")} – ${longDate("2026-07-20")}`)).toBeInTheDocument();
+    expect(within(principal).getByText(longDate("2026-07-28"))).toBeInTheDocument();
+    expect(within(principal).getByText(`$90.000 COP · corta el ${longDate("2026-08-20")}`)).toBeInTheDocument();
+    const payment = within(within(principal).getByRole("list", { name: "Pagos del extracto" })).getByRole("listitem");
+    expect(payment).toHaveTextContent(`${longDate("2026-07-22")}Primer abono$100.000 COP`);
     expect(screen.queryByText(/statement|Closed|Due date|unavailable/i)).not.toBeInTheDocument();
   });
 
@@ -106,9 +108,9 @@ describe("CreditCardsPage", () => {
 
     await screen.findByRole("article", { name: "Extracto de Principal" });
     expect(within(statementArticle("Principal")).getByText("Registrar pago")).toBeInTheDocument();
-    expect(within(statementArticle("Compras")).getByText("Pagado")).toBeInTheDocument();
+    expect(within(statementArticle("Compras")).getByRole("status", { name: "Estado del extracto: Pagado" })).toBeInTheDocument();
     expect(within(statementArticle("Compras")).queryByText("Registrar pago")).not.toBeInTheDocument();
-    expect(within(statementArticle("Reserva")).getByText("Sin consumos")).toBeInTheDocument();
+    expect(within(statementArticle("Reserva")).getByRole("status", { name: "Estado del extracto: Sin consumos" })).toBeInTheDocument();
     expect(within(statementArticle("Reserva")).queryByText("Registrar pago")).not.toBeInTheDocument();
   });
 
@@ -206,7 +208,7 @@ describe("CreditCardsPage", () => {
     render(<CreditCardsPage />);
 
     const principal = await screen.findByRole("article", { name: "Tarjeta Principal" });
-    expect(within(principal).getByText("Activa")).toBeInTheDocument();
+    expect(within(principal).getByRole("status", { name: "Estado de la tarjeta: Activa" })).toBeInTheDocument();
     expect(within(principal).getByText("Visa · Cupo: $2.500.000 COP · Corte día 20 · Pago día 28")).toBeInTheDocument();
     expect(within(screen.getByRole("article", { name: "Tarjeta Viajes" })).getByText("Mastercard · Sin cupo registrado · Corte día 5 · Pago día 12")).toBeInTheDocument();
 

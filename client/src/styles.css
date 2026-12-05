@@ -2103,7 +2103,21 @@ body {
 .credit-card-statement-heading { align-items: start; display: flex; gap: var(--space-2); justify-content: space-between; }
 .credit-card-statement-heading > div { min-width: 0; }
 .credit-card-statement p, .credit-card-item p { margin: 0; }
-.credit-card-amount { font-size: 1.25rem; font-variant-numeric: tabular-nums; font-weight: 800; }
+.credit-card-figures { display: grid; gap: var(--space-2); grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr)); }
+.credit-card-figure { border: 1px solid var(--color-border); border-radius: var(--radius-md); display: grid; gap: var(--space-1); padding: var(--space-2) var(--space-3); }
+.credit-card-figure > span, .credit-card-facts dt { color: var(--color-text-muted); font-size: 0.8rem; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; }
+.credit-card-figure > strong { font-size: 1.2rem; font-variant-numeric: tabular-nums; font-weight: 800; }
+.credit-card-figure-pending { border-color: var(--color-warning-border); background: var(--color-warning-bg); }
+.credit-card-facts { display: grid; gap: var(--space-2) var(--space-3); grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); margin: 0; }
+.credit-card-facts dd { margin: var(--space-1) 0 0; }
+.credit-card-payments { display: grid; gap: var(--space-1); list-style: none; margin: 0; padding: 0; }
+.credit-card-payments li { align-items: baseline; border-bottom: 1px solid var(--color-border); display: grid; gap: var(--space-2); grid-template-columns: minmax(7rem, auto) 1fr auto; padding: var(--space-1) 0; }
+.credit-card-payments li > strong { font-variant-numeric: tabular-nums; }
+@media (max-width: 760px) {
+  .credit-card-payments li { grid-template-columns: 1fr auto; }
+  .credit-card-payments li > span:nth-child(2) { color: var(--color-text-muted); grid-column: 1 / -1; order: 3; }
+  .credit-card-payments li > span:nth-child(2):empty { display: none; }
+}
 .credit-card-history { display: grid; gap: var(--space-1); margin: 0; padding-left: 1.1rem; }
 .credit-card-form { align-items: end; display: grid; gap: var(--space-3); grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr)); }
 .credit-card-form .field { min-width: 0; width: auto; }
