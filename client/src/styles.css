@@ -2098,6 +2098,11 @@ body {
 .debt-payment-disclosure { border-top: 1px solid var(--color-border); padding-top: var(--space-2); min-width: 0; }
 .debt-payment-disclosure > summary { color: var(--color-primary); cursor: pointer; font-weight: 700; min-height: 44px; align-content: center; }
 /* Credit cards: statements first, card maintenance below; disclosures keep payment and history forms out of the way. */
+.credit-card-summary { display: grid; gap: var(--space-2); grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr)); }
+.credit-card-summary-item { border: 1px solid var(--color-border); border-radius: var(--radius-md); display: grid; gap: var(--space-1); padding: var(--space-3); }
+.credit-card-summary-item > span { color: var(--color-text-muted); font-size: 0.8rem; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; }
+.credit-card-summary-item > strong { font-size: 1.6rem; font-variant-numeric: tabular-nums; font-weight: 800; line-height: 1.1; }
+.credit-card-summary-item > small { color: var(--color-text-muted); }
 .credit-card-statement-grid { display: grid; gap: var(--space-3); grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr)); }
 .credit-card-statement, .credit-card-item { border: 1px solid var(--color-border); border-radius: var(--radius-md); min-width: 0; padding: var(--space-3); }
 .credit-card-statement-heading { align-items: start; display: flex; gap: var(--space-2); justify-content: space-between; }

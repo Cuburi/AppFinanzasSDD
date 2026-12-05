@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 
-import { Button, Card, FeedbackBanner, KpiCard, MoneyInput, SectionHeader, StatusPill } from "../components/ui";
+import { Button, Card, FeedbackBanner, MoneyInput, SectionHeader, StatusPill } from "../components/ui";
 import { formatCop, toMoneyInputValue } from "../lib/money";
 import { api } from "../lib/api";
 import { formatBusinessDate } from "../lib/businessDate";
@@ -397,9 +397,17 @@ export const CreditCardsPage = () => {
             description="El extracto cerrado se guarda con su monto al cortar. Pagarlo no cambia tu disponible del mes: el gasto ya se descontó al comprar."
             title="Extractos"
           />
-          <div className="dashboard-kpi-grid">
-            <KpiCard detail="Saldo de los extractos cerrados" label="Pendiente por pagar" trend={pendingTotal > 0 ? "negative" : "neutral"} value={formatCop(pendingTotal)} />
-            <KpiCard detail="Consumos desde el último corte" label="Ciclo en curso" trend="neutral" value={formatCop(inProgressTotal)} />
+          <div className="credit-card-summary">
+            <section aria-label="Pendiente por pagar" className={`credit-card-summary-item${pendingTotal > 0 ? " credit-card-figure-pending" : ""}`}>
+              <span>Pendiente por pagar</span>
+              <strong>{formatCop(pendingTotal)}</strong>
+              <small>Saldo de los extractos cerrados</small>
+            </section>
+            <section aria-label="Ciclo en curso" className="credit-card-summary-item">
+              <span>Ciclo en curso</span>
+              <strong>{formatCop(inProgressTotal)}</strong>
+              <small>Consumos desde el último corte</small>
+            </section>
           </div>
           <div className="credit-card-statement-grid">
             {statements.map((summary) => (
