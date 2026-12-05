@@ -7,8 +7,11 @@ import type {
   CreateDebtInput,
   CreateCreditCardInput,
   CreditCardListFilter,
+  CreditCardStatementHistoryView,
   CreditCardStatementSummaryListView,
+  CreditCardStoredStatementView,
   CreditCardView,
+  RegisterCreditCardStatementPaymentInput,
   CreateMonthCategoryInput,
   CreateMonthSubcategoryInput,
   CreateMonthlyIncomeInput,
@@ -134,6 +137,22 @@ export const api = {
   async getCurrentCreditCardStatements(): Promise<CreditCardStatementSummaryListView> {
     const response = await fetch("/api/credit-cards/statements/current");
     return readJson<CreditCardStatementSummaryListView>(response);
+  },
+  async getCreditCardStatements(creditCardId: string): Promise<CreditCardStatementHistoryView> {
+    const response = await fetch(`/api/credit-cards/${creditCardId}/statements`);
+    return readJson<CreditCardStatementHistoryView>(response);
+  },
+  async registerCreditCardStatementPayment(
+    statementId: string,
+    input: RegisterCreditCardStatementPaymentInput,
+    options: IdempotencyOptions = {},
+  ): Promise<CreditCardStoredStatementView> {
+    const response = await fetch(`/api/credit-cards/statements/${statementId}/payments`, {
+      method: "POST",
+      headers: jsonHeaders(options),
+      body: JSON.stringify(input),
+    });
+    return readJson<CreditCardStoredStatementView>(response);
   },
   async createCreditCard(input: CreateCreditCardInput): Promise<CreditCardView> {
     const response = await fetch("/api/credit-cards", {

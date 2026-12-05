@@ -126,13 +126,44 @@ export type CreditCardStatementBucketView = {
   amount: number;
 };
 
+export type CreditCardStatementStatus = "PENDING" | "PARTIAL" | "PAID" | "OVERDUE" | "NO_CHARGES";
+
+export type CreditCardStatementPaymentView = {
+  id: string;
+  amount: number;
+  paidAt: string;
+  notes: string | null;
+};
+
+/** A closed statement frozen by the server, with its payment situation. Payments never change monthly availability. */
+export type CreditCardStoredStatementView = CreditCardStatementBucketView & {
+  id: string;
+  creditCardId: string;
+  dueDate: string;
+  paidAmount: number;
+  remainingAmount: number;
+  status: CreditCardStatementStatus;
+  payments: CreditCardStatementPaymentView[];
+};
+
 export type CreditCardStatementSummaryView = {
   creditCardId: string;
   name: string;
   issuer: string;
   limit: number | null;
-  closedStatement: CreditCardStatementBucketView & { dueDate: string };
+  closedStatement: CreditCardStoredStatementView;
   inProgressCycle: CreditCardStatementBucketView;
+};
+
+export type CreditCardStatementHistoryView = {
+  creditCardId: string;
+  statements: CreditCardStoredStatementView[];
+};
+
+export type RegisterCreditCardStatementPaymentInput = {
+  amount: number;
+  paidAt: string;
+  notes: string | null;
 };
 
 export type CreditCardStatementSummaryListView = {
