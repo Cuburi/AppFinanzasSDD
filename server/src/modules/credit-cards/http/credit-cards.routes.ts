@@ -79,21 +79,37 @@ export const createCreditCardsRouter = ({
   });
 
   // A statement payment is a financial create: a retried request with the same Idempotency-Key is stored once.
+  // Only definitive answers (validation and domain errors, success) are stored for the key; an unexpected
+  // failure is rethrown so the reservation is released and a retry with the same key runs the payment again.
   router.post("/credit-cards/statements/:id/payments", async (request, response) => {
-    const result = await runIdempotentCreate({
-      request,
-      scope: "POST /api/credit-cards/statements/:id/payments",
-      store: idempotencyStore,
-      execute: async () => {
-        try {
-          const input = parseRegisterStatementPaymentInput(request.body);
-          return { statusCode: 201, body: await service.registerStatementPayment(ownerProvider(), request.params.id, input) };
-        } catch (error) {
-          return { statusCode: statusForError(error), body: { message: readMessage(error) } };
-        }
-      },
-    });
-    response.status(result.statusCode).json(result.body);
+    let input: RegisterStatementPaymentInput;
+    try {
+      input = parseRegisterStatementPaymentInput(request.body);
+    } catch (error) {
+      response.status(400).json({ message: readMessage(error) });
+      return;
+    }
+
+    try {
+      const result = await runIdempotentCreate({
+        request,
+        scope: "POST /api/credit-cards/statements/:id/payments",
+        store: idempotencyStore,
+        execute: async () => {
+          try {
+            return { statusCode: 201, body: await service.registerStatementPayment(ownerProvider(), request.params.id, input) };
+          } catch (error) {
+            if (error instanceof CreditCardStatementNotFoundError || error instanceof CreditCardStatementPaymentError) {
+              return { statusCode: statusForError(error), body: { message: error.message } };
+            }
+            throw error;
+          }
+        },
+      });
+      response.status(result.statusCode).json(result.body);
+    } catch {
+      response.status(500).json({ message: "No se pudo registrar el pago. Intentá de nuevo." });
+    }
   });
 
   router.get("/credit-cards/:id/statements", async (request, response) => {

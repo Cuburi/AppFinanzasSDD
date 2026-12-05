@@ -372,3 +372,31 @@ test("statement history is listed per owned card", async () => {
     server.close();
   }
 });
+
+test("an unexpected failure is not stored for the Idempotency-Key, so a retry runs the payment again", async () => {
+  let attempts = 0;
+  const server = createTestServer(
+    baseService({
+      async registerStatementPayment() {
+        attempts += 1;
+        if (attempts === 1) throw new Error("connection reset by peer");
+        return storedStatement;
+      },
+    }),
+    { idempotencyStore: createMemoryIdempotencyStore() },
+  );
+  const init = { method: "POST", headers: { "Idempotency-Key": "pay-key-2" }, body: JSON.stringify({ amount: 40_000, paidAt: "2026-07-20" }) };
+
+  try {
+    const failed = await request(server, "/api/credit-cards/statements/st-1/payments", init);
+    assert.equal(failed.status, 500);
+    assert.deepEqual(await failed.json(), { message: "No se pudo registrar el pago. Intentá de nuevo." });
+
+    const retried = await request(server, "/api/credit-cards/statements/st-1/payments", init);
+    assert.equal(retried.status, 201);
+    assert.deepEqual(await retried.json(), storedStatement);
+    assert.equal(attempts, 2);
+  } finally {
+    server.close();
+  }
+});
