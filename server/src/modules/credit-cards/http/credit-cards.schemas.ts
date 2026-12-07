@@ -1,4 +1,5 @@
-import type { CreateCreditCardInput, CreditCardListFilter, UpdateCreditCardInput } from "../shared/types.js";
+import { parseBusinessDate } from "../../../shared/business-date.js";
+import type { CreateCreditCardInput, CreditCardListFilter, RegisterStatementPaymentInput, UpdateCreditCardInput } from "../shared/types.js";
 
 const toNumber = (value: unknown): number => {
   if (typeof value === "number") return value;
@@ -64,4 +65,34 @@ export const parseUpdateCreditCardInput = (payload: unknown): UpdateCreditCardIn
   if (raw.dueDay !== undefined) input.dueDay = readDay(raw.dueDay, "Día de pago de la tarjeta de crédito");
   if (raw.active !== undefined) input.active = readOptionalBoolean(raw.active);
   return input;
+};
+
+const PAYMENT_AMOUNT_MESSAGE = "El monto del pago debe ser mayor que cero y tener máximo dos decimales.";
+const MAX_PAYMENT_NOTE_LENGTH = 200;
+
+/** Strict cents: no rounding or coercion of malformed amounts. */
+const readPaymentAmount = (value: unknown): number => {
+  const amount = typeof value === "number" ? value : typeof value === "string" && value.trim() !== "" ? Number(value) : Number.NaN;
+  if (!Number.isFinite(amount) || amount <= 0 || amount > 9_999_999_999.99 || !/^\d+(?:\.\d{1,2})?$/.test(String(amount))) {
+    throw new Error(PAYMENT_AMOUNT_MESSAGE);
+  }
+  return amount;
+};
+
+const readPaymentNotes = (value: unknown): string | null => {
+  if (value === undefined || value === null) return null;
+  if (typeof value !== "string") throw new Error("La nota del pago debe ser texto.");
+  const notes = value.trim();
+  if (notes.length > MAX_PAYMENT_NOTE_LENGTH) throw new Error(`La nota del pago no puede superar ${MAX_PAYMENT_NOTE_LENGTH} caracteres.`);
+  return notes === "" ? null : notes;
+};
+
+export const parseRegisterStatementPaymentInput = (payload: unknown): RegisterStatementPaymentInput => {
+  if (!payload || typeof payload !== "object") throw new Error("Se requieren los datos del pago del extracto.");
+  const raw = payload as { amount?: unknown; paidAt?: unknown; notes?: unknown };
+  return {
+    amount: readPaymentAmount(raw.amount),
+    paidAt: parseBusinessDate(raw.paidAt, "La fecha del pago"),
+    notes: readPaymentNotes(raw.notes),
+  };
 };
