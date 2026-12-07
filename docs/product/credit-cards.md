@@ -13,6 +13,8 @@ Con el día de corte y el día de pago la app calcula, para cada tarjeta activa:
 - **Extracto cerrado:** periodo del último corte, fecha de corte, fecha límite de pago y monto (suma de los gastos con esa tarjeta en el periodo).
 - **Ciclo en curso:** lo gastado desde el último corte. Todavía no es un extracto: puede cambiar.
 
+La **fecha límite de pago** es el primer día de pago posterior al corte: si el día de pago cae después del corte en el mismo mes, vence ese mes (corte el 6, pago el 16 → 16 del mismo mes); si no, vence el mes siguiente (corte el 15, pago el 4 → 4 del mes siguiente).
+
 Las fechas son días de calendario en hora de Colombia.
 
 **Monto congelado.** La primera vez que se consulta un extracto cerrado, la app lo guarda con su monto. Desde ahí el monto no cambia, aunque después se edite o se agregue un gasto viejo de ese periodo. Los extractos que cerraron antes de esta función no se reconstruyen.

@@ -33,13 +33,22 @@ const clampedUtcDate = (year: number, monthIndex: number, day: number) => dateOn
 const addUtcDays = (date: Date, days: number) => dateOnlyUtc(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate() + days);
 const dateKey = (date: Date) => date.toISOString().slice(0, 10);
 
+/**
+ * The payment is due on the first `dueDay` after the cutoff: the same month when that day comes after the
+ * cutoff (cutoff 6, payment 16 → 16th of the cutoff month), otherwise the next month (cutoff 15, payment 4).
+ */
+const dueDateAfterCutoff = (cutoff: Date, dueDay: number) => {
+  const sameMonth = clampedUtcDate(cutoff.getUTCFullYear(), cutoff.getUTCMonth(), dueDay);
+  return sameMonth > cutoff ? sameMonth : clampedUtcDate(cutoff.getUTCFullYear(), cutoff.getUTCMonth() + 1, dueDay);
+};
+
 export const calculateStatementCycle = ({ closingDay, dueDay, today }: StatementCycleInput): StatementCycle => {
   const todayDate = dateOnlyUtc(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate());
   const thisMonthCutoff = clampedUtcDate(todayDate.getUTCFullYear(), todayDate.getUTCMonth(), closingDay);
   const cycleEnd = todayDate > thisMonthCutoff ? clampedUtcDate(todayDate.getUTCFullYear(), todayDate.getUTCMonth() + 1, closingDay) : thisMonthCutoff;
   const previousCutoff = clampedUtcDate(cycleEnd.getUTCFullYear(), cycleEnd.getUTCMonth() - 1, closingDay);
   const cycleStart = addUtcDays(previousCutoff, 1);
-  const dueDate = clampedUtcDate(cycleEnd.getUTCFullYear(), cycleEnd.getUTCMonth() + 1, dueDay);
+  const dueDate = dueDateAfterCutoff(cycleEnd, dueDay);
 
   return {
     cycleStart: dateKey(cycleStart),
@@ -70,7 +79,7 @@ export const calculateStatementPeriodSplit = ({ closingDay, dueDay, today }: Sta
   return {
     closedStatement: {
       ...closedStatement,
-      dueDate: dateKey(clampedUtcDate(closedCutoff.getUTCFullYear(), closedCutoff.getUTCMonth() + 1, dueDay)),
+      dueDate: dateKey(dueDateAfterCutoff(closedCutoff, dueDay)),
     },
     inProgressCycle: toStatementPeriod(addUtcDays(closedCutoff, 1), openCutoff),
   };
