@@ -133,7 +133,8 @@ No crees `prisma/.env`: el `.env` raíz es la fuente de verdad local. Por seguri
 | `pnpm db:personal:up` | Levanta PostgreSQL personal explícitamente. |
 | `pnpm db:personal:reset --confirm RESET_APPFINANZAS_PERSONAL --profile appfinanzas_personal` | Guarded personal reset with an exact destructive confirmation. **Destroys personal data.** |
 | `pnpm local:setup` | Valida `.env.example`, levanta PostgreSQL, genera Prisma Client y ejecuta migraciones sobre una base limpia. |
-| `pnpm local:check-readme` | Valida que el README mantenga el checklist local mínimo. |
+| `pnpm db:dev:seed` | Carga un mes de datos de demo en la base dev vacía; se niega con cualquier otra base o si dev ya tiene datos ([demo-data.md](demo-data.md)). |
+| `pnpm local:check-readme` | Valida que este documento mantenga el checklist local mínimo y que el README lo enlace. |
 | `pnpm check:client` | Ejecuta typecheck, tests y build de producción del frontend. |
 | `pnpm --dir client dev` | Levanta solo el frontend. |
 | `pnpm --dir server dev` | Levanta solo el backend. |
@@ -234,7 +235,7 @@ En **Cierre**, seguí **Revisar → Destino → Confirmar**. La revisión separa
 
 Podés pasar todo el sobrante al siguiente mes, dejarlo fuera del seguimiento o dividirlo. Solo la división muestra campos: montos COP no negativos con hasta dos decimales (punto decimal, sin separadores de miles), cuya suma debe coincidir exactamente con el disponible. El traspaso es saldo inicial, no ingreso nuevo; lo excluido queda en el historial del cierre, no como gasto. El efectivo físico se arrastra por separado y no se suma otra vez al disponible.
 
-Los desfalcos y el disponible negativo bloquean el cierre; un disponible cero permite confirmar sin distribución. **Confirmar cierre** deja el mes de solo lectura. El resultado se recupera al recargar mediante `closedMonthId` en la URL, y desde allí podés abrir el mes siguiente. Si una operación falla, revisá el error y refrescá antes de continuar con datos desactualizados. [Reglas y contrato HTTP](../product/monthly-closure.md).
+Los sobregastos de subcategorías y el disponible negativo no bloquean el cierre: se muestran como avisos y hay que marcar «Entiendo, cerrar igual» ([ADR 0005](../adr/0005-closure-warns-instead-of-blocking.md)); un disponible cero sin avisos permite confirmar sin distribución. **Confirmar cierre** deja el mes de solo lectura. El resultado se recupera al recargar mediante `closedMonthId` en la URL, y desde allí podés abrir el mes siguiente. Si una operación falla, revisá el error y refrescá antes de continuar con datos desactualizados. [Reglas y contrato HTTP](../product/monthly-closure.md).
 
 ## Nota de aprendizaje
 

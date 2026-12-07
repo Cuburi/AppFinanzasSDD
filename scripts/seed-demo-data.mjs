@@ -271,14 +271,16 @@ export const loadServerModules = async (databaseUrl) => {
 };
 
 /**
- * Guards the target, refuses a database that already has months, then seeds through the services.
+ * Guards the target, refuses a database that already has any user data (months, template, pockets, debts or
+ * cards — also left behind by a seed that failed halfway), then seeds through the services.
  * `modules` ({ prisma, services }) can be injected by tests; it is only used after the guard passes.
  */
 export const seedDemoDatabase = async ({ databaseUrl, now = new Date(), modules } = {}) => {
   assertDemoSeedTarget(databaseUrl);
   const { prisma, services } = modules ?? await loadServerModules(databaseUrl);
   try {
-    if ((await prisma.month.count()) > 0) throw new DemoSeedRefusal(EXISTING_DATA_MESSAGE);
+    const existing = await Promise.all([prisma.month, prisma.templateCategory, prisma.savingsPocket, prisma.debt, prisma.creditCard].map((model) => model.count()));
+    if (existing.some((count) => count > 0)) throw new DemoSeedRefusal(EXISTING_DATA_MESSAGE);
     return await runDemoSeed({ services, today: todayInBogota(now) });
   } finally {
     await prisma.$disconnect?.();

@@ -22,10 +22,18 @@ const DEV_URL = "postgresql://postgres:postgres@localhost:5433/appfinanzas_dev?s
 const envFileName = [".", "env"].join("");
 
 // Modules that fail loudly on any use, to prove that refused runs write nothing.
-const forbiddenModules = (monthCount = 0) => {
+const forbiddenModules = (monthCount = 0, others = {}) => {
   const trap = (name) => new Proxy({}, { get: () => () => { throw new Error("write attempted through " + name); } });
+  const counter = (count = 0) => ({ count: async () => count });
   return {
-    prisma: { month: { count: async () => monthCount }, $disconnect: async () => {} },
+    prisma: {
+      month: counter(monthCount),
+      templateCategory: counter(others.templateCategory),
+      savingsPocket: counter(others.savingsPocket),
+      debt: counter(others.debt),
+      creditCard: counter(others.creditCard),
+      $disconnect: async () => {},
+    },
     services: { monthlyCycle: trap("monthlyCycle"), pockets: trap("pockets"), debts: trap("debts"), creditCards: trap("creditCards") },
   };
 };
@@ -89,6 +97,15 @@ test("refuses with the reset hint when a Month already exists, without writing",
       && error.message === "La base de dev ya tiene datos. Corré pnpm db:dev:reset y después pnpm db:dev:seed."
       && error.message === EXISTING_DATA_MESSAGE,
   );
+});
+
+test("refuses a dev database that has a template, pockets, debts or cards even without months", async () => {
+  for (const others of [{ templateCategory: 1 }, { savingsPocket: 1 }, { debt: 1 }, { creditCard: 1 }]) {
+    await assert.rejects(
+      () => seedDemoDatabase({ databaseUrl: DEV_URL, modules: forbiddenModules(0, others) }),
+      (error) => error instanceof DemoSeedRefusal && error.message === EXISTING_DATA_MESSAGE,
+    );
+  }
 });
 
 test("the demo plan is deterministic, in whole pesos and consistent for any day of the month", () => {
