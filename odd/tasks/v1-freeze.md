@@ -1,0 +1,27 @@
+# Freeze v1.0 for the portfolio
+
+Branch: `feat/v1-freeze` (from `dev` bd7b3e4). v1.0 item 5 in `odd/tasks/personal-use-backlog.md` ("Freeze v1.0: README, seed/demo data (never personal data), screenshots or demo, architecture and decision docs.").
+Goal (2026-11-26): a stable v1.0 the user can study, defend and include in a portfolio — "tengo que poder defender este proyecto a pezar de lo que hice con IA".
+
+## Specs
+
+- S1 — Demo data command. User choice: "Comando en la base de dev (recomendada)" — "pnpm db:dev:seed: carga un mes de ejemplo (gastos, bolsillos, deuda, tarjeta con extracto) en dev. Nunca toca tu base personal." The command refuses any target that is not the local dev database and refuses a dev database that already has data (the user resets it first with `pnpm db:dev:reset`).
+- S2 — Screenshots of the app with demo data (desktop, plus mobile for the main screen) committed under `docs/assets/screenshots/` and used by the README.
+- S3 — Portfolio README. User choice: "Inglés + resumen en español (recomendada)" — "Llega a más reclutadores; la app sigue en español y eso se explica." What the app does, screenshots, features, tech stack, architecture summary, how to run it locally with demo data, testing, and links to the detailed docs. Local-setup details that the README contract check requires stay available (README or a linked doc, with the checker updated accordingly).
+- S4 — Architecture overview and decision records (ADRs) that explain the main technical choices and why, in English.
+- S5 — No online demo. User choice: "No, local con datos de ejemplo (recomendada)" — "Publicar implica hosting, base y seguridad: mejor en v1.1."
+- S6 — Release. User choice: "Sí: tag v1.0.0 + release (recomendada)" — "Al mergear a master, tag v1.0.0 y una release con el resumen y las capturas." Before using v1.0 daily, the personal database is backed up and migrated.
+
+## Tasks
+
+- [ ] T1 — S1 — worker — `pnpm db:dev:seed` with guards and tests; README/doc mention. Commit: —
+- [ ] T2 — S4 — worker — `docs/architecture/overview.md` and `docs/adr/` records. Commit: —
+- [ ] T3 — S2 — parent — reset + seed dev, capture screenshots. Commit: —
+- [ ] T4 — S3 — parent — portfolio README (English + Spanish summary), keep the README contract check green. Commit: —
+- [ ] T5 — S6 — parent — PR dev → master (after user merge of this branch), personal DB backup + migrate, tag v1.0.0 and release (publishing steps need the user's go-ahead). Commit: —
+
+## Log
+
+- L1 — User: "Dale" (start v1.0 item 6/freeze after PR #233 merged).
+- L2 — Exploration: README is 267 lines, Spanish, developer-ops focused; `scripts/check-readme-local-setup.mjs` requires README snippets; no seed/demo script; no architecture overview or ADRs (only `docs/frontend/architecture.md` and product docs); no tags.
+- L3 — User decisions: README "Inglés + resumen en español"; online demo "No, local con datos de ejemplo"; demo data "Comando en la base de dev"; release "Sí: tag v1.0.0 + release".
