@@ -96,7 +96,7 @@ Also: `IdempotencyRecord` (stored responses for financial creates, ADR 0004). `M
 - `pnpm env:dev` / `pnpm env:personal` copy a profile into `.env` (`scripts/use-env-profile.mjs`, `.env.dev.example`, `.env.personal.example`).
 - Prisma runs through `scripts/run-prisma-with-profile.mjs`, which checks host, port and database name against the chosen profile.
 - Resets are guarded (`scripts/reset-local-database.mjs`, `guard-personal-reset.mjs`); personal needs an exact confirmation string. See ADR 0007.
-- Branching: work branches -> `dev` -> `master` (README, `docs/delivery/repository-workflow.md`).
+- Branching: work branches -> `dev` -> `master` (`docs/development/local-setup.md`, `docs/delivery/repository-workflow.md`).
 
 ## Testing strategy
 

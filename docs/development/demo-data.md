@@ -19,7 +19,7 @@ The command prints a short summary in Spanish (the app language) of what it crea
 The command exits with a non-zero code, a Spanish message and **no writes** when:
 
 - the active root `.env` `DATABASE_URL` is not `localhost:5433/appfinanzas_dev` with schema `public` (the same profile rule used by `pnpm db:dev:reset` and the `prisma:dev:*` scripts; a disposable `demo_seed_t1_*` schema is accepted only for the tests below);
-- any `Month` already exists: *"La base de dev ya tiene datos. Corré pnpm db:dev:reset y después pnpm db:dev:seed."*
+- the dev database already has any user data — a month, a template category, a savings pocket, a debt or a credit card: *"La base de dev ya tiene datos. Corré pnpm db:dev:reset y después pnpm db:dev:seed."*
 
 If the seed fails halfway, run `pnpm db:dev:reset` before retrying.
 
