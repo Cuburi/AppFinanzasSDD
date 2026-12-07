@@ -14,7 +14,7 @@ Goal (2026-11-26): a stable v1.0 the user can study, defend and include in a por
 
 ## Tasks
 
-- [ ] T1 — S1 — worker — `pnpm db:dev:seed` with guards and tests; README/doc mention. Commit: —
+- [x] T1 — S1 — worker+parent — `pnpm db:dev:seed` with guards and tests; doc `docs/development/demo-data.md`. Commit: see git log (feat(dev): add a guarded demo data command for the dev database)
 - [x] T2 — S4 — worker — `docs/architecture/overview.md` and `docs/adr/` records. Commit: see git log (docs(architecture): add architecture overview and decision records)
 - [ ] T3 — S2 — parent — reset + seed dev, capture screenshots. Commit: —
 - [ ] T4 — S3 — parent — portfolio README (English + Spanish summary), keep the README contract check green. Commit: —
@@ -26,3 +26,4 @@ Goal (2026-11-26): a stable v1.0 the user can study, defend and include in a por
 - L2 — Exploration: README is 267 lines, Spanish, developer-ops focused; `scripts/check-readme-local-setup.mjs` requires README snippets; no seed/demo script; no architecture overview or ADRs (only `docs/frontend/architecture.md` and product docs); no tags.
 - L3 — User decisions: README "Inglés + resumen en español"; online demo "No, local con datos de ejemplo"; demo data "Comando en la base de dev"; release "Sí: tag v1.0.0 + release".
 - L4 — T2: worker wrote `docs/architecture/overview.md` (121 lines) and ADRs 0001–0007 + index; every cited path checked to exist (the doc-design skill path was blocked, written without it). Parent marked the three credit-card items in `docs/product/technical-debt.md` as resolved in v1.0 and aligned the overview line. Noted: CI has no Playwright step (e2e runs locally); monthly-cycle has no `domain/` folder (rules in `shared/` and `balance-calculator.ts`), stated honestly in the overview.
+- L5 — T1: worker wrote `scripts/seed-demo-data.mjs` (creates everything through the module services, refuses any target other than localhost:5433/appfinanzas_dev and a non-empty database) and tests; no RED observed (script written first). Parent ran the PostgreSQL test in a disposable `demo_seed_t1_*` schema: first failed on a stale Prisma client (regenerated for this branch), then on expected availability — the test arithmetic subtracted the 800.000 EXTERNAL pocket deposit, which the app correctly does not count against the month. Fixed the plan and test arithmetic (not the app). Result 8/8; reset guard tests 33/33; README contract check valid.
