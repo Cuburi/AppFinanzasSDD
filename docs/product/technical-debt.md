@@ -4,7 +4,7 @@ This document tracks product and contract debt that can affect user trust, finan
 
 ## Credit card statement period split
 
-**Status:** Backend contract implemented; frontend presentation remains pending.
+**Status:** Resolved in v1.0 — the card screen shows the closed statement and the in-progress cycle separately (PR #233, `docs/product/credit-cards.md`).
 
 ### Problem
 
@@ -51,7 +51,7 @@ Expected scope:
 
 ## Credit card statement payment tracking
 
-**Status:** Deferred — not implemented.
+**Status:** Resolved in v1.0 — statements are frozen on first read and payments (partial allowed) track paid, pending, status and date without touching monthly availability (PR #233, `docs/adr/0006-frozen-statements-payments-as-records.md`).
 
 ### Problem
 
@@ -89,7 +89,7 @@ Expected scope:
 
 ## Credit card statement history
 
-**Status:** Deferred — the current endpoint exposes a rolling snapshot only.
+**Status:** Resolved in v1.0 for statements closed from now on — `GET /api/credit-cards/:id/statements` lists stored statements; earlier statements are not reconstructed (PR #233).
 
 ### Problem
 

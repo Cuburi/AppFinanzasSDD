@@ -15,7 +15,7 @@ Goal (2026-11-26): a stable v1.0 the user can study, defend and include in a por
 ## Tasks
 
 - [ ] T1 — S1 — worker — `pnpm db:dev:seed` with guards and tests; README/doc mention. Commit: —
-- [ ] T2 — S4 — worker — `docs/architecture/overview.md` and `docs/adr/` records. Commit: —
+- [x] T2 — S4 — worker — `docs/architecture/overview.md` and `docs/adr/` records. Commit: see git log (docs(architecture): add architecture overview and decision records)
 - [ ] T3 — S2 — parent — reset + seed dev, capture screenshots. Commit: —
 - [ ] T4 — S3 — parent — portfolio README (English + Spanish summary), keep the README contract check green. Commit: —
 - [ ] T5 — S6 — parent — PR dev → master (after user merge of this branch), personal DB backup + migrate, tag v1.0.0 and release (publishing steps need the user's go-ahead). Commit: —
@@ -25,3 +25,4 @@ Goal (2026-11-26): a stable v1.0 the user can study, defend and include in a por
 - L1 — User: "Dale" (start v1.0 item 6/freeze after PR #233 merged).
 - L2 — Exploration: README is 267 lines, Spanish, developer-ops focused; `scripts/check-readme-local-setup.mjs` requires README snippets; no seed/demo script; no architecture overview or ADRs (only `docs/frontend/architecture.md` and product docs); no tags.
 - L3 — User decisions: README "Inglés + resumen en español"; online demo "No, local con datos de ejemplo"; demo data "Comando en la base de dev"; release "Sí: tag v1.0.0 + release".
+- L4 — T2: worker wrote `docs/architecture/overview.md` (121 lines) and ADRs 0001–0007 + index; every cited path checked to exist (the doc-design skill path was blocked, written without it). Parent marked the three credit-card items in `docs/product/technical-debt.md` as resolved in v1.0 and aligned the overview line. Noted: CI has no Playwright step (e2e runs locally); monthly-cycle has no `domain/` folder (rules in `shared/` and `balance-calculator.ts`), stated honestly in the overview.
