@@ -29,7 +29,7 @@ test("credit card statements freeze once, serialize concurrent payments and neve
   // A closed 2097 month keeps the fixture away from any active month other tests may use.
   const month = await prisma.month.create({ data: { year: 2097, month: 6, status: MonthStatus.CLOSED, closedAt: new Date("2097-07-01T00:00:00.000Z") } });
   await prisma.monthlyIncome.create({ data: { monthId: month.id, sourceName: "Salary", amount: new Prisma.Decimal("1000000.00"), receivedAt: new Date("2097-06-01T00:00:00.000Z") } });
-  const card = await cards.createCreditCard(OWNER, { issuer: "Visa", name: `Fixture ${randomUUID()}`, limit: null, closingDay: 15, dueDay: 28 });
+  const card = await cards.createCreditCard(OWNER, { issuer: "Visa", name: `Fixture ${randomUUID()}`, limit: null, closingDay: 15, dueDay: 12 });
   const expense = (amount: string, day: string) =>
     prisma.movement.create({
       data: { type: MovementType.EXPENSE, paymentMethod: PaymentMethod.NON_CASH, amount: new Prisma.Decimal(amount), occurredAt: new Date(`${day}T00:00:00.000Z`), monthId: month.id, creditCardId: card.id },
@@ -43,7 +43,7 @@ test("credit card statements freeze once, serialize concurrent payments and neve
   assert.equal(await prisma.creditCardStatement.count({ where: { creditCardId: card.id } }), 1);
   assert.deepEqual(
     { periodStart: statement.periodStart, cutoffDate: statement.cutoffDate, dueDate: statement.dueDate, amount: statement.amount, status: statement.status },
-    { periodStart: "2097-05-16", cutoffDate: "2097-06-15", dueDate: "2097-07-28", amount: 300_000, status: "PENDING" },
+    { periodStart: "2097-05-16", cutoffDate: "2097-06-15", dueDate: "2097-07-12", amount: 300_000, status: "PENDING" },
   );
 
   // An expense added later inside the closed period does not change the frozen statement.

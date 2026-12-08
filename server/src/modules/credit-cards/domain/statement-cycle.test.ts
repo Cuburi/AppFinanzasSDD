@@ -68,3 +68,16 @@ test("statement period split keeps the same windows on the day after cutoff and 
     },
   });
 });
+
+test("the due date falls in the cutoff month when the payment day comes after the cutoff", () => {
+  const split = calculateStatementPeriodSplit({ closingDay: 6, dueDay: 16, today: new Date("2026-12-07T12:00:00.000Z") });
+  assert.equal(split.closedStatement.cutoffDate, "2026-12-06");
+  assert.equal(split.closedStatement.dueDate, "2026-12-16");
+  assert.equal(calculateStatementCycle({ closingDay: 6, dueDay: 16, today: new Date("2026-12-03T12:00:00.000Z") }).dueDate, "2026-12-16");
+});
+
+test("the due date moves to the next month when clamping makes it equal to the cutoff", () => {
+  const split = calculateStatementPeriodSplit({ closingDay: 28, dueDay: 30, today: new Date("2026-03-01T12:00:00.000Z") });
+  assert.equal(split.closedStatement.cutoffDate, "2026-02-28");
+  assert.equal(split.closedStatement.dueDate, "2026-03-30");
+});

@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 
-const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8');
+const readme = readFileSync(new URL('../docs/development/local-setup.md', import.meta.url), 'utf8');
+const portfolioReadme = readFileSync(new URL('../README.md', import.meta.url), 'utf8');
 
 const requiredSnippets = [
   'pnpm env:dev',
@@ -62,18 +63,24 @@ const forbiddenSnippets = [
   'CONFIRM_PERSONAL_RESET=RESET_APPFINANZAS_PERSONAL',
 ];
 
+const readmeLink = 'docs/development/local-setup.md';
 const missing = requiredSnippets.filter((snippet) => !readme.includes(snippet));
 const forbidden = forbiddenSnippets.filter((snippet) => readme.includes(snippet));
 
-if (missing.length > 0 || forbidden.length > 0) {
-  console.error('README local setup checklist is missing required entries:');
+const linkMissing = !portfolioReadme.includes(readmeLink);
+
+if (missing.length > 0 || forbidden.length > 0 || linkMissing) {
+  console.error('docs/development/local-setup.md checklist is missing required entries:');
   for (const snippet of missing) {
     console.error(`- ${snippet}`);
   }
   for (const snippet of forbidden) {
     console.error(`- remove ambiguous command reference: ${snippet}`);
   }
+  if (linkMissing) {
+    console.error(`- README.md must link to ${readmeLink}`);
+  }
   process.exit(1);
 }
 
-console.log('README local setup checklist contract is valid.');
+console.log('Local setup (docs/development/local-setup.md) checklist contract is valid.');

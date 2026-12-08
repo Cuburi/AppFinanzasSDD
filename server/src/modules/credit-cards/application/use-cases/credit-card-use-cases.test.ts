@@ -8,7 +8,7 @@ import type { CreditCardStatementRepository, StoredCreditCardStatement } from ".
 import { CreditCardNotFoundError, CreditCardStatementNotFoundError, CreditCardStatementPaymentError, createCreditCardUseCases } from "./credit-card-use-cases.js";
 
 const buildCard = (id: string, ownerId = "owner-1", name = "Main", active = true): CreditCard =>
-  rehydrateCreditCard({ id, ownerId, issuer: "Visa", name, limit: null, closingDay: 15, dueDay: 28, active });
+  rehydrateCreditCard({ id, ownerId, issuer: "Visa", name, limit: null, closingDay: 15, dueDay: 12, active });
 
 const createRepositoryStub = (initial: CreditCard[] = [buildCard("card-1")]) => {
   const cards = [...initial];
@@ -146,12 +146,12 @@ test("credit card use cases return separate closed and open statement buckets fo
     [
       {
         creditCardId: "card-1",
-        closedStatement: { id: "st-1", creditCardId: "card-1", periodStart: "2026-05-16", periodEnd: "2026-06-15", cutoffDate: "2026-06-15", dueDate: "2026-07-28", amount: 125.5, paidAmount: 0, remainingAmount: 125.5, status: "PENDING", payments: [] },
+        closedStatement: { id: "st-1", creditCardId: "card-1", periodStart: "2026-05-16", periodEnd: "2026-06-15", cutoffDate: "2026-06-15", dueDate: "2026-07-12", amount: 125.5, paidAmount: 0, remainingAmount: 125.5, status: "PENDING", payments: [] },
         inProgressCycle: { periodStart: "2026-06-16", periodEnd: "2026-07-15", cutoffDate: "2026-07-15", amount: 75 },
       },
       {
         creditCardId: "card-2",
-        closedStatement: { id: "st-2", creditCardId: "card-2", periodStart: "2026-05-16", periodEnd: "2026-06-15", cutoffDate: "2026-06-15", dueDate: "2026-07-28", amount: 0, paidAmount: 0, remainingAmount: 0, status: "NO_CHARGES", payments: [] },
+        closedStatement: { id: "st-2", creditCardId: "card-2", periodStart: "2026-05-16", periodEnd: "2026-06-15", cutoffDate: "2026-06-15", dueDate: "2026-07-12", amount: 0, paidAmount: 0, remainingAmount: 0, status: "NO_CHARGES", payments: [] },
         inProgressCycle: { periodStart: "2026-06-16", periodEnd: "2026-07-15", cutoffDate: "2026-07-15", amount: 20 },
       },
     ],

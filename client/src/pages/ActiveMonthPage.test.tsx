@@ -423,7 +423,7 @@ describe("ActiveMonthPage", () => {
     const expenseCategory = await screen.findByLabelText("Categoría del gasto");
     const expenseSubcategory = screen.getByLabelText("Subcategoría del gasto");
     expect(expenseSubcategory).toBeDisabled();
-    expect(screen.getByRole("option", { name: "Sin categoría (Uncategorized)" })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: "Sin categoría" })).toBeInTheDocument();
     await user.selectOptions(expenseCategory, "cat-home");
     await user.selectOptions(expenseSubcategory, "sub-home-transport");
     await user.selectOptions(expenseCategory, "cat-travel");
@@ -962,7 +962,7 @@ describe("ActiveMonthPage", () => {
     const expenseForm = (await screen.findByRole("button", { name: "Registrar gasto" })).closest("form");
     if (!expenseForm) throw new Error("Missing expense form.");
 
-    expect(within(expenseForm).getByRole("option", { name: "Sin categoría (Uncategorized)" })).toBeInTheDocument();
+    expect(within(expenseForm).getByRole("option", { name: "Sin categoría" })).toBeInTheDocument();
     expect(within(expenseForm).getByLabelText("Subcategoría del gasto")).toBeDisabled();
     await user.type(within(expenseForm).getByLabelText("Monto", { selector: "input" }), "20");
     await user.click(within(expenseForm).getByRole("button", { name: "Registrar gasto" }));
