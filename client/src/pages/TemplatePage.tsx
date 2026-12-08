@@ -218,6 +218,13 @@ export const TemplatePage = () => {
       </header>
 
       <form className="stack-lg template-structure-form" onSubmit={handleSubmit}>
+        <div className="row gap-sm">
+          <button aria-label="Guardar plantilla (arriba)" className="button primary" disabled={saving} type="submit">
+            {saving ? "Guardando..." : "Guardar plantilla"}
+          </button>
+        </div>
+        {message ? <FeedbackBanner tone="success">{message}</FeedbackBanner> : null}
+        {error ? <FeedbackBanner tone="error">{error}</FeedbackBanner> : null}
         {template.categories.map((category, categoryIndex) => {
           const categoryTotal = category.subcategories.reduce(
             (subtotal, subcategory) => subtotal + Number(subcategory.plannedAmount || 0),
@@ -271,7 +278,7 @@ export const TemplatePage = () => {
                     {category.subcategories.map((subcategory, subcategoryIndex) => (
                       <div className="template-subcategory-row" key={`subcategory-${categoryIndex}-${subcategoryIndex}`}>
                         <label className="field">
-                          <span className="sr-only">Subcategoría</span>
+                          <span className="sr-only template-mobile-label">Subcategoría</span>
                           <input
                             aria-label={`Subcategoría ${subcategory.name || subcategoryIndex + 1}`}
                             value={subcategory.name}
@@ -281,7 +288,7 @@ export const TemplatePage = () => {
                         </label>
 
                         <label className="field field-amount">
-                          <span className="sr-only">Monto planificado</span>
+                          <span className="sr-only template-mobile-label">Monto planificado</span>
                           <MoneyInput
                             aria-label={`Monto planificado de ${subcategory.name || subcategoryIndex + 1}`}
                             value={subcategory.plannedAmount}
@@ -290,7 +297,7 @@ export const TemplatePage = () => {
                         </label>
 
                         <label className="field">
-                          <span className="sr-only">Bolsillo por defecto (opcional)</span>
+                          <span className="sr-only template-mobile-label">Bolsillo por defecto (opcional)</span>
                           <select
                             aria-label="Bolsillo por defecto (opcional)"
                             value={subcategory.defaultPocketId ?? ""}
@@ -335,8 +342,6 @@ export const TemplatePage = () => {
           </button>
         </div>
 
-        {message ? <FeedbackBanner tone="success">{message}</FeedbackBanner> : null}
-        {error ? <FeedbackBanner tone="error">{error}</FeedbackBanner> : null}
       </form>
     </section>
   );

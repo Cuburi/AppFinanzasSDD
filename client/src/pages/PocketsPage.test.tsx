@@ -50,7 +50,34 @@ const localCalendarDate = (date: Date) => {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
 };
 
+const actionNames = ["Crear bolsillo", "Registrar ingreso externo", "Registrar retiro o gasto"];
+const openActions = () => {
+  for (const name of actionNames) fireEvent.click(screen.getByRole("button", { name, expanded: false }));
+};
+
 describe("PocketsPage", () => {
+  it("keeps forms folded and balances visible on load, and opens each named action", async () => {
+    const user = userEvent.setup();
+    render(<PocketsPage />);
+    const pocket = (await screen.findByRole("heading", { name: "Emergencias" })).closest("article")!;
+    expect(pocket).toBeVisible();
+    const fields = ["Nombre del bolsillo", "Bolsillo destino", "Bolsillo de origen"];
+    for (const field of fields) expect(screen.getByLabelText(field)).not.toBeVisible();
+    expect(screen.queryByRole("textbox", { name: "Nombre del bolsillo" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
+    for (const [index, name] of actionNames.entries()) {
+      const action = screen.getByRole("button", { name, expanded: false });
+      await user.click(action);
+      expect(action).toHaveAttribute("aria-expanded", "true");
+      expect(screen.getByLabelText(fields[index])).toBeVisible();
+      await user.click(action);
+      expect(screen.getByLabelText(fields[index])).not.toBeVisible();
+    }
+    expect(apiMock.createPocket).not.toHaveBeenCalled();
+    expect(apiMock.depositExternalToPocket).not.toHaveBeenCalled();
+    expect(apiMock.withdrawFromPocket).not.toHaveBeenCalled();
+  });
+
   afterEach(() => {
     cleanup();
   });
@@ -78,18 +105,19 @@ describe("PocketsPage", () => {
     });
 
     render(<PocketsPage />);
+    openActions();
 
     expect(await screen.findByRole("heading", { name: "Bolsillos" })).toBeInTheDocument();
     expect(screen.getByRole("status")).toHaveTextContent("Cargando bolsillos...");
     resolveActivePockets([emergencyPocket]);
     expect(await screen.findByText("Emergencias")).toBeInTheDocument();
-    expect(screen.getByText("Balance: $250 COP")).toBeInTheDocument();
+    expect(screen.getByText("$250 COP", { selector: ".pocket-card-balance strong" })).toBeInTheDocument();
     expect(screen.getByText("Meta: $1.000 COP")).toBeInTheDocument();
     expect(screen.queryByText(/Ahorro inicial/)).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Ver movimientos (1)" }));
     expect(screen.getByText(/Ahorro inicial/)).toBeInTheDocument();
     expect(screen.getByRole("status", { name: "Success: Activo" })).toBeInTheDocument();
-    expect(screen.getByRole("status", { name: "Success: Balance $250 COP" })).toBeInTheDocument();
+    expect(screen.queryByText("Balance: $250 COP")).not.toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Inactivos" }));
 
@@ -102,6 +130,7 @@ describe("PocketsPage", () => {
 
   it("groups pocket money flows and editing into distinct responsive presentation regions", async () => {
     render(<PocketsPage />);
+    openActions();
 
     const depositCard = screen.getByLabelText("Registrar ingreso externo");
     const withdrawalCard = screen.getByLabelText("Registrar retiro o gasto");
@@ -131,6 +160,7 @@ describe("PocketsPage", () => {
 
   it("normalizes leading zeros in pocket amount inputs", async () => {
     render(<PocketsPage />);
+    openActions();
 
     const amount = await screen.findByLabelText("Meta opcional");
     fireEvent.change(amount, { target: { value: "0124" } });
@@ -156,6 +186,7 @@ describe("PocketsPage", () => {
     ]);
 
     render(<PocketsPage />);
+    openActions();
 
     await userEvent.setup().click(await screen.findByRole("button", { name: "Ver movimientos (1)" }));
     expect(screen.getByText(/Uso de emergencia/)).toBeInTheDocument();
@@ -169,6 +200,7 @@ describe("PocketsPage", () => {
       .mockResolvedValueOnce([{ ...emergencyPocket, balance: 375 }]);
 
     render(<PocketsPage />);
+    openActions();
 
     await screen.findByText("Emergencias");
     await user.selectOptions(screen.getByLabelText("Bolsillo destino"), "pocket-emergency");
@@ -176,7 +208,7 @@ describe("PocketsPage", () => {
     await user.clear(screen.getByLabelText("Fecha del ingreso externo"));
     await user.type(screen.getByLabelText("Fecha del ingreso externo"), "2026-05-14");
     await user.type(screen.getByLabelText("Origen externo (opcional)"), "Employer");
-    await user.click(screen.getByRole("button", { name: "Registrar ingreso externo" }));
+    await user.click(within(screen.getByLabelText("Registrar ingreso externo")).getByRole("button", { name: "Registrar ingreso externo" }));
 
     await waitFor(() =>
       expect(apiMock.depositExternalToPocket).toHaveBeenCalledWith({
@@ -187,7 +219,7 @@ describe("PocketsPage", () => {
         externalSourceLabel: "Employer",
       }),
     );
-    expect(await screen.findByText("Balance: $375 COP")).toBeInTheDocument();
+    expect(await screen.findByText("$375 COP")).toBeInTheDocument();
   });
 
   it("submits a pocket withdrawal and refreshes the displayed balance", async () => {
@@ -198,6 +230,7 @@ describe("PocketsPage", () => {
       .mockResolvedValueOnce([{ ...emergencyPocket, balance: 175 }]);
 
     render(<PocketsPage />);
+    openActions();
 
     await screen.findByText("Emergencias");
     await user.selectOptions(screen.getByLabelText("Bolsillo de origen"), "pocket-emergency");
@@ -205,7 +238,7 @@ describe("PocketsPage", () => {
     await user.clear(screen.getByLabelText("Fecha del retiro o gasto"));
     await user.type(screen.getByLabelText("Fecha del retiro o gasto"), "2026-05-14");
     await user.type(screen.getByLabelText("Descripción (opcional)"), "Groceries");
-    await user.click(screen.getByRole("button", { name: "Registrar retiro o gasto" }));
+    await user.click(within(screen.getByLabelText("Registrar retiro o gasto")).getByRole("button", { name: "Registrar retiro o gasto" }));
 
     await waitFor(() => expect(apiMock.withdrawFromPocket).toHaveBeenCalledWith({
       sourcePocketId: "pocket-emergency",
@@ -213,7 +246,7 @@ describe("PocketsPage", () => {
       occurredAt: "2026-05-14",
       description: "Groceries",
     }));
-    expect(await screen.findByText("Balance: $175 COP")).toBeInTheDocument();
+    expect(await screen.findByText("$175 COP")).toBeInTheDocument();
     expect(screen.getByText("Retiro o gasto del bolsillo registrado.")).toBeInTheDocument();
   });
 
@@ -225,11 +258,12 @@ describe("PocketsPage", () => {
       .mockRejectedValueOnce(new Error("Refresh unavailable."));
 
     render(<PocketsPage />);
+    openActions();
 
     await screen.findByText("Emergencias");
     await user.selectOptions(screen.getByLabelText("Bolsillo destino"), "pocket-emergency");
     await user.type(screen.getByLabelText("Monto del ingreso externo"), "125");
-    await user.click(screen.getByRole("button", { name: "Registrar ingreso externo" }));
+    await user.click(within(screen.getByLabelText("Registrar ingreso externo")).getByRole("button", { name: "Registrar ingreso externo" }));
 
     expect(await screen.findByText("Ingreso externo registrado.")).toBeInTheDocument();
     expect(screen.getByRole("alert")).toHaveTextContent("El ingreso externo se registró, pero no se pudieron actualizar los bolsillos.");
@@ -237,7 +271,7 @@ describe("PocketsPage", () => {
     expect(screen.getByLabelText("Bolsillo destino")).toHaveValue("");
     expect(screen.getByLabelText("Monto del ingreso externo")).toHaveValue("");
     expect(screen.getByLabelText("Origen externo (opcional)")).toHaveValue("");
-    await user.click(screen.getByRole("button", { name: "Registrar ingreso externo" }));
+    await user.click(within(screen.getByLabelText("Registrar ingreso externo")).getByRole("button", { name: "Registrar ingreso externo" }));
     expect(apiMock.depositExternalToPocket).toHaveBeenCalledTimes(1);
   });
 
@@ -248,6 +282,7 @@ describe("PocketsPage", () => {
 
     try {
       render(<PocketsPage />);
+    openActions();
 
       expect(screen.getByLabelText("Fecha del ingreso externo")).toHaveValue(localCalendarDate(currentTime));
     } finally {
@@ -262,6 +297,7 @@ describe("PocketsPage", () => {
 
     try {
       render(<PocketsPage />);
+    openActions();
 
       expect(screen.getByLabelText("Fecha del ingreso externo")).toHaveValue(localCalendarDate(currentTime));
     } finally {
@@ -274,12 +310,13 @@ describe("PocketsPage", () => {
     apiMock.getPockets.mockRejectedValueOnce(new Error("Pockets unavailable.")).mockResolvedValueOnce([emergencyPocket]);
 
     render(<PocketsPage />);
+    openActions();
 
     expect(await screen.findByRole("alert")).toHaveTextContent("Pockets unavailable.");
     await user.click(screen.getByRole("button", { name: "Reintentar bolsillos" }));
 
     expect(await screen.findByLabelText("Bolsillo destino")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Registrar ingreso externo" })).toBeEnabled();
+    expect(within(screen.getByLabelText("Registrar ingreso externo")).getByRole("button", { name: "Registrar ingreso externo" })).toBeEnabled();
   });
 
   it("creates, edits, and deactivates pockets without hard deleting history", async () => {
@@ -289,12 +326,13 @@ describe("PocketsPage", () => {
     apiMock.deactivatePocket.mockResolvedValue({ ...emergencyPocket, active: false });
 
     render(<PocketsPage />);
+    openActions();
 
     await screen.findByText("Emergencias");
 
     await user.type(screen.getByLabelText("Nombre del bolsillo"), "Impuestos");
     await user.type(screen.getByLabelText("Meta opcional"), "500");
-    await user.click(screen.getByRole("button", { name: "Crear bolsillo" }));
+    await user.click(within(screen.getByLabelText("Crear bolsillo")).getByRole("button", { name: "Crear bolsillo" }));
 
     await waitFor(() =>
       expect(apiMock.createPocket).toHaveBeenCalledWith({
@@ -337,11 +375,12 @@ describe("PocketsPage", () => {
     apiMock.getPockets.mockResolvedValueOnce([emergencyPocket]).mockResolvedValueOnce([refreshedPocket, emergencyPocket]);
 
     render(<PocketsPage />);
+    openActions();
 
     await screen.findByText("Emergencias");
     await user.type(screen.getByLabelText("Nombre del bolsillo"), "Impuestos");
     await user.type(screen.getByLabelText("Saldo inicial"), "125");
-    await user.click(screen.getByRole("button", { name: "Crear bolsillo" }));
+    await user.click(within(screen.getByLabelText("Crear bolsillo")).getByRole("button", { name: "Crear bolsillo" }));
 
     await waitFor(() =>
       expect(apiMock.depositExternalToPocket).toHaveBeenCalledWith({
@@ -354,7 +393,7 @@ describe("PocketsPage", () => {
     );
     expect(apiMock.createPocket.mock.invocationCallOrder[0]).toBeLessThan(apiMock.depositExternalToPocket.mock.invocationCallOrder[0]);
     expect(apiMock.depositExternalToPocket.mock.invocationCallOrder[0]).toBeLessThan(apiMock.getPockets.mock.invocationCallOrder[1]);
-    expect(await screen.findByText("Balance: $125 COP")).toBeInTheDocument();
+    expect(await screen.findByText("$125 COP")).toBeInTheDocument();
     expect(screen.getByText("Bolsillo creado con saldo inicial.")).toBeInTheDocument();
   });
 
@@ -364,11 +403,12 @@ describe("PocketsPage", () => {
     apiMock.depositExternalToPocket.mockRejectedValue(new Error("Deposit unavailable."));
 
     render(<PocketsPage />);
+    openActions();
 
     await screen.findByText("Emergencias");
     await user.type(screen.getByLabelText("Nombre del bolsillo"), "Impuestos");
     await user.type(screen.getByLabelText("Saldo inicial"), "125");
-    await user.click(screen.getByRole("button", { name: "Crear bolsillo" }));
+    await user.click(within(screen.getByLabelText("Crear bolsillo")).getByRole("button", { name: "Crear bolsillo" }));
 
     expect(await screen.findByText("Bolsillo creado como activo, pero no se pudo registrar el saldo inicial.")).toBeInTheDocument();
     expect(screen.getByRole("alert")).toHaveTextContent("El bolsillo fue creado, pero no se pudo registrar el saldo inicial.");
@@ -383,6 +423,7 @@ describe("PocketsPage", () => {
     apiMock.deactivatePocket.mockResolvedValue({ ...emergencyPocket, active: false });
 
     render(<PocketsPage />);
+    openActions();
 
     const emergencyCard = (await screen.findByText("Emergencias")).closest("article");
     if (!emergencyCard) throw new Error("Missing pocket card.");
@@ -400,6 +441,7 @@ describe("PocketsPage", () => {
     apiMock.deactivatePocket.mockResolvedValue({ ...emergencyPocket, active: false });
 
     render(<PocketsPage />);
+    openActions();
 
     await screen.findByText("Emergencias");
     await user.click(screen.getByRole("button", { name: "Todos" }));

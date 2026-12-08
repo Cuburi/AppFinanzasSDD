@@ -241,3 +241,22 @@ This outcome remains prototype/documentation only. If implementation is chosen, 
 - No broad visual rebuild in this audit.
 - No concrete implementation of RM-021, RM-024, RM-023, RM-006, RM-009, RM-010, RM-013, or RM-019.
 - No change to financial semantics.
+
+## Diagnóstico v1.0 (2026-11-27)
+
+Evidencia: capturas de página completa a 1440 px y 390 px de las siete rutas, con la app corriendo contra la base de desarrollo, revisadas junto con el código.
+
+**Estado de la auditoría anterior:** resueltos el protagonismo del disponible en Mes activo, el propósito de Plantilla (meses futuros) y los pasos de Cierre. Siguen vigentes la navegación plana de siete destinos y las filas/formularios genéricos (sobre todo Deudas y Reportes). Obsoletos: “Prototype D es solo documentación” (implementado en Mes activo y Plantilla), “los déficits bloquean el cierre” (ahora avisa y pide confirmación) y “Tarjetas es solo consulta” (ya permite crear tarjetas).
+
+**Hallazgos priorizados para v1.0** (todos elegidos por el usuario; detalle y evidencia en `odd/tasks/rm027-v1-ui-fixes.md`):
+
+1. Mes activo: movimientos ilegibles en celular (alto).
+2. Reportes: inglés, montos sin formato COP, explicación equivocada del disponible y rojo en gasto normal.
+3. Deudas: formulario apretado en escritorio, estado `OPEN`, saldo pendiente poco visible.
+4. Plantilla en celular: campos sin etiqueta visible y cabeceras comprimidas.
+5. Plantilla: “Guardar plantilla” solo al final.
+6. Mes activo: filtros abiertos antes de los movimientos; “Mes seguro” promete más de lo que mide.
+7. Bolsillos: tres formularios antes del listado.
+8. Reportes: desvíos presupuestarios al final.
+
+**Fuera de v1.0:** rediseño integral, nueva taxonomía de navegación, refactor global de CSS, gráficos nuevos y retoques cosméticos de Cierre. Tarjetas tiene su propio trabajo de v1.0 (pantalla en inglés y estado vacío orientado a la API, diagnosticados aquí).

@@ -297,7 +297,8 @@ describe("visual system contracts", () => {
   });
 
   it("keeps pocket money flows, balances, and maintenance visually distinct at compact widths", () => {
-    expect(topLevelCssBlock(".pockets-action-grid")).toContain("grid-template-columns: repeat(2, minmax(0, 1fr));");
+    // A single open pocket form spans the full width; two open forms sit side by side.
+    expect(topLevelCssBlock(".pockets-action-grid")).toContain("grid-template-columns: repeat(auto-fit, minmax(min(100%, 24rem), 1fr));");
     expect(topLevelCssBlock(".pockets-page")).toContain("max-width: none;");
     expect(topLevelCssBlock(".pocket-card")).toContain("display: block;");
     expect(topLevelCssBlock(".pocket-card-title-actions")).toContain("justify-content: flex-end;");

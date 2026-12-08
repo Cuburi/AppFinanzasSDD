@@ -2,7 +2,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import express from "express";
 
-import type { CreditCardStatementSummaryListView } from "../shared/types.js";
+import { createMemoryIdempotencyStore } from "../../../lib/idempotency.js";
+import { CreditCardStatementNotFoundError, CreditCardStatementPaymentError } from "../application/use-cases/credit-card-use-cases.js";
+import type { CreditCardStatementSummaryListView, CreditCardStoredStatementView } from "../shared/types.js";
 import { createCreditCardsRouter, type CreditCardsHttpService } from "./credit-cards.routes.js";
 
 const card = { id: "card-1", ownerId: "owner-1", issuer: "Visa", name: "Main", limit: null, closingDay: 15, dueDay: 28, active: true };
@@ -14,10 +16,36 @@ const statementSummary: CreditCardStatementSummaryListView = {
       name: "Main",
       issuer: "Visa",
       limit: null,
-      closedStatement: { periodStart: "2026-06-16", periodEnd: "2026-07-15", cutoffDate: "2026-07-15", dueDate: "2026-08-28", amount: 125.5 },
+      closedStatement: {
+        id: "st-1",
+        creditCardId: "card-1",
+        periodStart: "2026-06-16",
+        periodEnd: "2026-07-15",
+        cutoffDate: "2026-07-15",
+        dueDate: "2026-08-28",
+        amount: 125.5,
+        paidAmount: 0,
+        remainingAmount: 125.5,
+        status: "PENDING",
+        payments: [],
+      },
       inProgressCycle: { periodStart: "2026-07-16", periodEnd: "2026-08-15", cutoffDate: "2026-08-15", amount: 75 },
     },
   ],
+};
+
+const storedStatement: CreditCardStoredStatementView = {
+  id: "st-1",
+  creditCardId: "card-1",
+  periodStart: "2026-06-16",
+  periodEnd: "2026-07-15",
+  cutoffDate: "2026-07-15",
+  dueDate: "2026-08-28",
+  amount: 100_000,
+  paidAmount: 40_000,
+  remainingAmount: 60_000,
+  status: "PARTIAL",
+  payments: [{ id: "pay-1", amount: 40_000, paidAt: "2026-07-20", notes: "Abono" }],
 };
 
 const baseService = (overrides: Partial<CreditCardsHttpService> = {}): CreditCardsHttpService => ({
@@ -42,13 +70,19 @@ const baseService = (overrides: Partial<CreditCardsHttpService> = {}): CreditCar
   async inactivateCreditCard() {
     return card;
   },
+  async listCardStatements() {
+    return { creditCardId: "card-1", statements: [] };
+  },
+  async registerStatementPayment() {
+    return storedStatement;
+  },
   ...overrides,
 });
 
-const createTestServer = (service: CreditCardsHttpService) => {
+const createTestServer = (service: CreditCardsHttpService, options: Partial<Parameters<typeof createCreditCardsRouter>[0]> = {}) => {
   const app = express();
   app.use(express.json());
-  app.use("/api", createCreditCardsRouter({ service, ownerProvider: () => "owner-1" }));
+  app.use("/api", createCreditCardsRouter({ service, ownerProvider: () => "owner-1", ...options }));
   return app.listen(0);
 };
 
@@ -206,6 +240,162 @@ test("credit card router exposes current statement summaries before id capture",
     assert.equal(response.status, 200);
     assert.deepEqual(await response.json(), statementSummary);
     assert.deepEqual(calls, [{ listCurrentStatementSummaries: { ownerId: "owner-1" } }]);
+  } finally {
+    server.close();
+  }
+});
+
+test("statement payments are registered with the parsed body and return the updated statement", async () => {
+  const calls: unknown[] = [];
+  const server = createTestServer(
+    baseService({
+      async registerStatementPayment(ownerId, statementId, input) {
+        calls.push({ ownerId, statementId, input });
+        return storedStatement;
+      },
+    }),
+  );
+
+  try {
+    const response = await request(server, "/api/credit-cards/statements/st-1/payments", {
+      method: "POST",
+      body: JSON.stringify({ amount: 40_000, paidAt: "2026-07-20", notes: "  Abono  " }),
+    });
+
+    assert.equal(response.status, 201);
+    assert.deepEqual(await response.json(), storedStatement);
+    assert.deepEqual(calls, [{ ownerId: "owner-1", statementId: "st-1", input: { amount: 40_000, paidAt: "2026-07-20", notes: "Abono" } }]);
+  } finally {
+    server.close();
+  }
+});
+
+test("invalid statement payments are rejected with 400 before reaching the service", async () => {
+  let called = false;
+  const server = createTestServer(
+    baseService({
+      async registerStatementPayment() {
+        called = true;
+        return storedStatement;
+      },
+    }),
+  );
+  const cases: Array<[unknown, string]> = [
+    [{ amount: 0, paidAt: "2026-07-20" }, "El monto del pago debe ser mayor que cero y tener máximo dos decimales."],
+    [{ amount: -5, paidAt: "2026-07-20" }, "El monto del pago debe ser mayor que cero y tener máximo dos decimales."],
+    [{ amount: 10.123, paidAt: "2026-07-20" }, "El monto del pago debe ser mayor que cero y tener máximo dos decimales."],
+    [{ amount: "abc", paidAt: "2026-07-20" }, "El monto del pago debe ser mayor que cero y tener máximo dos decimales."],
+    [{ amount: 10, paidAt: "2026-02-30" }, "La fecha del pago debe ser una fecha válida en formato YYYY-MM-DD."],
+    [{ amount: 10, paidAt: "2026-07-20", notes: "x".repeat(201) }, "La nota del pago no puede superar 200 caracteres."],
+    [{}, "El monto del pago debe ser mayor que cero y tener máximo dos decimales."],
+  ];
+
+  try {
+    for (const [body, message] of cases) {
+      const response = await request(server, "/api/credit-cards/statements/st-1/payments", { method: "POST", body: JSON.stringify(body) });
+      assert.equal(response.status, 400);
+      assert.deepEqual(await response.json(), { message });
+    }
+    assert.equal(called, false);
+  } finally {
+    server.close();
+  }
+});
+
+test("statement payment domain errors map to 404 and 409", async () => {
+  let failure: Error = new CreditCardStatementNotFoundError();
+  const server = createTestServer(
+    baseService({
+      async registerStatementPayment() {
+        throw failure;
+      },
+    }),
+  );
+  const post = () => request(server, "/api/credit-cards/statements/st-1/payments", { method: "POST", body: JSON.stringify({ amount: 10, paidAt: "2026-07-20" }) });
+
+  try {
+    let response = await post();
+    assert.equal(response.status, 404);
+    assert.deepEqual(await response.json(), { message: "No se encontró el extracto de la tarjeta." });
+
+    failure = new CreditCardStatementPaymentError("El pago supera el saldo pendiente del extracto.");
+    response = await post();
+    assert.equal(response.status, 409);
+    assert.deepEqual(await response.json(), { message: "El pago supera el saldo pendiente del extracto." });
+  } finally {
+    server.close();
+  }
+});
+
+test("a retried statement payment with the same Idempotency-Key is stored once", async () => {
+  let registrations = 0;
+  const server = createTestServer(
+    baseService({
+      async registerStatementPayment() {
+        registrations += 1;
+        return storedStatement;
+      },
+    }),
+    { idempotencyStore: createMemoryIdempotencyStore() },
+  );
+  const init = { method: "POST", headers: { "Idempotency-Key": "pay-key-1" }, body: JSON.stringify({ amount: 40_000, paidAt: "2026-07-20" }) };
+
+  try {
+    const first = await request(server, "/api/credit-cards/statements/st-1/payments", init);
+    const second = await request(server, "/api/credit-cards/statements/st-1/payments", init);
+    assert.equal(first.status, 201);
+    assert.equal(second.status, 201);
+    assert.deepEqual(await second.json(), await first.json());
+    assert.equal(registrations, 1);
+  } finally {
+    server.close();
+  }
+});
+
+test("statement history is listed per owned card", async () => {
+  const calls: unknown[] = [];
+  const server = createTestServer(
+    baseService({
+      async listCardStatements(ownerId, creditCardId) {
+        calls.push({ ownerId, creditCardId });
+        return { creditCardId, statements: [storedStatement] };
+      },
+    }),
+  );
+
+  try {
+    const response = await request(server, "/api/credit-cards/card-1/statements");
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), { creditCardId: "card-1", statements: [storedStatement] });
+    assert.deepEqual(calls, [{ ownerId: "owner-1", creditCardId: "card-1" }]);
+  } finally {
+    server.close();
+  }
+});
+
+test("an unexpected failure is not stored for the Idempotency-Key, so a retry runs the payment again", async () => {
+  let attempts = 0;
+  const server = createTestServer(
+    baseService({
+      async registerStatementPayment() {
+        attempts += 1;
+        if (attempts === 1) throw new Error("connection reset by peer");
+        return storedStatement;
+      },
+    }),
+    { idempotencyStore: createMemoryIdempotencyStore() },
+  );
+  const init = { method: "POST", headers: { "Idempotency-Key": "pay-key-2" }, body: JSON.stringify({ amount: 40_000, paidAt: "2026-07-20" }) };
+
+  try {
+    const failed = await request(server, "/api/credit-cards/statements/st-1/payments", init);
+    assert.equal(failed.status, 500);
+    assert.deepEqual(await failed.json(), { message: "No se pudo registrar el pago. Intentá de nuevo." });
+
+    const retried = await request(server, "/api/credit-cards/statements/st-1/payments", init);
+    assert.equal(retried.status, 201);
+    assert.deepEqual(await retried.json(), storedStatement);
+    assert.equal(attempts, 2);
   } finally {
     server.close();
   }

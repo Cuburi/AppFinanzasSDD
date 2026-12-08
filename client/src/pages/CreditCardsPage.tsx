@@ -1,37 +1,44 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
-import { Button, Card, FeedbackBanner, KpiCard, MoneyInput, SectionHeader, StatusPill } from "../components/ui";
-import { toMoneyInputValue } from "../lib/money";
+import { Button, Card, FeedbackBanner, MoneyInput, SectionHeader, StatusPill } from "../components/ui";
+import { formatCop, toMoneyInputValue } from "../lib/money";
 import { api } from "../lib/api";
 import { formatBusinessDate } from "../lib/businessDate";
-import type { CreditCardStatementBucketView, CreditCardStatementSummaryListView, CreditCardStatementSummaryView, CreditCardView } from "../types";
+import type {
+  CreditCardStatementHistoryView,
+  CreditCardStatementStatus,
+  CreditCardStatementSummaryListView,
+  CreditCardStatementSummaryView,
+  CreditCardStoredStatementView,
+  CreditCardView,
+} from "../types";
 
-const formatMoney = (amount: number) => `${amount < 0 ? "-" : ""}$${Math.abs(amount).toFixed(2)}`;
+const formatDate = (value: string) => formatBusinessDate(value, { day: "numeric", month: "short", year: "numeric" });
 
-const formatDate = (value?: string | null) => {
-  if (!value) return "unavailable";
-  if (!/^\d{4}-\d{2}-\d{2}/.test(value)) return "unavailable";
-  return formatBusinessDate(value, { month: "short", day: "numeric", year: "numeric" }, "en");
+const statusLabels: Record<CreditCardStatementStatus, string> = {
+  PENDING: "Pendiente",
+  PARTIAL: "Pago parcial",
+  PAID: "Pagado",
+  OVERDUE: "Vencido",
+  NO_CHARGES: "Sin consumos",
 };
 
-const formatPeriod = (bucket?: CreditCardStatementBucketView) => {
-  if (!bucket) return "unavailable";
-  const start = formatDate(bucket.periodStart);
-  const end = formatDate(bucket.periodEnd);
-
-  return start === "unavailable" || end === "unavailable" ? "unavailable" : `${start} – ${end}`;
+const statusTones: Record<CreditCardStatementStatus, "success" | "warning" | "danger" | "neutral"> = {
+  PENDING: "warning",
+  PARTIAL: "warning",
+  PAID: "success",
+  OVERDUE: "danger",
+  NO_CHARGES: "neutral",
 };
 
-const sumBucketAmounts = (statements: CreditCardStatementSummaryView[], bucket: "closedStatement" | "inProgressCycle") =>
-  statements.reduce((total, statement) => total + statement[bucket].amount, 0);
+/** Payment dates default to today's calendar day in Colombia, like every business date in the app. */
+const todayInBogota = () => new Intl.DateTimeFormat("en-CA", { timeZone: "America/Bogota" }).format(new Date());
 
 const errorMessage = (error: unknown, fallback: string) => (error instanceof Error ? error.message : fallback);
 
 const emptyCardForm = () => ({ issuer: "", name: "", limit: "", closingDay: "", dueDay: "" });
 
 type CardForm = ReturnType<typeof emptyCardForm>;
-
-type CardFormInput = ReturnType<typeof cardInput>;
 
 type Loadable<T> = {
   data: T | null;
@@ -40,10 +47,6 @@ type Loadable<T> = {
 };
 
 const initialState = <T,>(): Loadable<T> => ({ data: null, error: null, loading: true });
-
-const CardStatus = ({ card }: { card: CreditCardView }) => (
-  <StatusPill tone={card.active ? "success" : "neutral"}>{card.active ? "Active" : "Inactive"}</StatusPill>
-);
 
 const cardFormFromView = (card: CreditCardView): CardForm => ({
   issuer: card.issuer,
@@ -63,43 +66,216 @@ function cardInput(form: CardForm) {
   };
 }
 
-const validCardInput = (input: CardFormInput) =>
+const isDay = (value: number) => Number.isInteger(value) && value >= 1 && value <= 31;
+
+const validCardInput = (input: ReturnType<typeof cardInput>) =>
   input.issuer.length > 0 &&
   input.name.length > 0 &&
   (input.limit === null || (Number.isFinite(input.limit) && input.limit > 0)) &&
-  Number.isInteger(input.closingDay) &&
-  input.closingDay >= 1 &&
-  input.closingDay <= 31 &&
-  Number.isInteger(input.dueDay) &&
-  input.dueDay >= 1 &&
-  input.dueDay <= 31;
+  isDay(input.closingDay) &&
+  isDay(input.dueDay);
 
-const validationMessage = "Enter an issuer and card name, a positive limit when provided, and closing and due days from 1 to 31.";
+const validationMessage = "Ingresá el emisor y el nombre de la tarjeta, un cupo mayor que cero si lo registrás, y días de corte y de pago entre 1 y 31.";
 
 const CardFormFields = ({ disabled, form, onChange }: { disabled: boolean; form: CardForm; onChange: (field: keyof CardForm, value: string) => void }) => (
   <>
     <label className="field">
-      <span>Issuer</span>
-      <input disabled={disabled} value={form.issuer} onChange={(event) => onChange("issuer", event.target.value)} required />
+      <span>Banco o emisor</span>
+      <input disabled={disabled} value={form.issuer} onChange={(event) => onChange("issuer", event.target.value)} />
     </label>
     <label className="field">
-      <span>Card name</span>
-      <input disabled={disabled} value={form.name} onChange={(event) => onChange("name", event.target.value)} required />
+      <span>Nombre de la tarjeta</span>
+      <input disabled={disabled} value={form.name} onChange={(event) => onChange("name", event.target.value)} />
     </label>
-    <label className="field small-field">
-      <span>Limit (optional)</span>
+    <label className="field">
+      <span>Cupo (opcional)</span>
       <MoneyInput disabled={disabled} value={form.limit} onValueChange={(digits) => onChange("limit", digits)} />
     </label>
-    <label className="field small-field">
-      <span>Closing day</span>
-      <input disabled={disabled} min="1" max="31" step="1" type="number" value={form.closingDay} onChange={(event) => onChange("closingDay", event.target.value)} required />
+    <label className="field">
+      <span>Día de corte</span>
+      <input disabled={disabled} min="1" max="31" step="1" type="number" value={form.closingDay} onChange={(event) => onChange("closingDay", event.target.value)} />
     </label>
-    <label className="field small-field">
-      <span>Due day</span>
-      <input disabled={disabled} min="1" max="31" step="1" type="number" value={form.dueDay} onChange={(event) => onChange("dueDay", event.target.value)} required />
+    <label className="field">
+      <span>Día de pago</span>
+      <input disabled={disabled} min="1" max="31" step="1" type="number" value={form.dueDay} onChange={(event) => onChange("dueDay", event.target.value)} />
     </label>
   </>
 );
+
+const StatementPaymentForm = ({
+  statement,
+  onRegistered,
+}: {
+  statement: CreditCardStoredStatementView;
+  onRegistered: (message: string) => Promise<void>;
+}) => {
+  const [amount, setAmount] = useState("");
+  const [paidAt, setPaidAt] = useState(todayInBogota);
+  const [notes, setNotes] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  // One key per intended payment: a retry after a lost response reuses it so the server stores the payment once.
+  const idempotencyKey = useRef<string | null>(null);
+  const editPayment = (apply: () => void) => {
+    idempotencyKey.current = null;
+    apply();
+  };
+
+  const submit = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const value = Number(amount);
+    if (!Number.isFinite(value) || value <= 0 || value > statement.remainingAmount) {
+      setError(`El pago debe ser mayor que cero y no puede superar el saldo pendiente (${formatCop(statement.remainingAmount)}).`);
+      return;
+    }
+
+    setSaving(true);
+    setError(null);
+    idempotencyKey.current ??= globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random()}`;
+    try {
+      await api.registerCreditCardStatementPayment(
+        statement.id,
+        { amount: value, paidAt, notes: notes.trim() === "" ? null : notes.trim() },
+        { idempotencyKey: idempotencyKey.current },
+      );
+    } catch (paymentError) {
+      setError(errorMessage(paymentError, "No se pudo registrar el pago."));
+      setSaving(false);
+      return;
+    }
+    setSaving(false);
+    idempotencyKey.current = null;
+    setAmount("");
+    setNotes("");
+    await onRegistered("Pago registrado. No cambia tu disponible del mes: el gasto ya se descontó al comprar.");
+  };
+
+  return (
+    <details className="credit-card-disclosure">
+      <summary>Registrar pago</summary>
+      <form aria-label={`Registrar pago del extracto de ${statement.cutoffDate}`} className="credit-card-form" onSubmit={submit}>
+        <label className="field">
+          <span>Monto del pago</span>
+          <MoneyInput disabled={saving} value={amount} onValueChange={(digits) => editPayment(() => setAmount(digits))} />
+        </label>
+        <label className="field">
+          <span>Fecha del pago</span>
+          <input disabled={saving} type="date" value={paidAt} onChange={(event) => { const value = event.target.value; editPayment(() => setPaidAt(value)); }} />
+        </label>
+        <label className="field">
+          <span>Nota (opcional)</span>
+          <input disabled={saving} maxLength={200} value={notes} onChange={(event) => { const value = event.target.value; editPayment(() => setNotes(value)); }} />
+        </label>
+        <Button disabled={saving} type="submit">Guardar pago</Button>
+      </form>
+      {error ? <FeedbackBanner tone="error">{error}</FeedbackBanner> : null}
+    </details>
+  );
+};
+
+/** Reloads whenever it is opened and when the statement it belongs to changes, so it never shows stale or failed data. */
+const StatementHistory = ({ creditCardId, version }: { creditCardId: string; version: string }) => {
+  const [open, setOpen] = useState(false);
+  const [history, setHistory] = useState<Loadable<CreditCardStatementHistoryView> | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    let ignore = false;
+    setHistory((current) => ({ data: current?.data ?? null, error: null, loading: true }));
+    void api
+      .getCreditCardStatements(creditCardId)
+      .then((data) => {
+        if (!ignore) setHistory({ data, error: null, loading: false });
+      })
+      .catch((error) => {
+        if (!ignore) setHistory({ data: null, error: errorMessage(error, "No se pudo cargar el historial."), loading: false });
+      });
+    return () => {
+      ignore = true;
+    };
+  }, [creditCardId, open, version]);
+
+  return (
+    <details className="credit-card-disclosure" onToggle={(event) => setOpen(event.currentTarget.open)}>
+      <summary>Ver historial</summary>
+      {history?.loading && !history.data ? <p>Cargando historial...</p> : null}
+      {history?.error ? <FeedbackBanner tone="error">{history.error}</FeedbackBanner> : null}
+      {history?.data && history.data.statements.length === 0 ? <p>Todavía no hay extractos guardados para esta tarjeta.</p> : null}
+      {history?.data?.statements.length ? (
+        <ul className="credit-card-history">
+          {history.data.statements.map((stored) => (
+            <li key={stored.id}>{`Corte ${formatDate(stored.cutoffDate)} · ${formatCop(stored.amount)} · ${statusLabels[stored.status]}`}</li>
+          ))}
+        </ul>
+      ) : null}
+    </details>
+  );
+};
+
+const StatementCard = ({ summary, onRegistered }: { summary: CreditCardStatementSummaryView; onRegistered: (message: string) => Promise<void> }) => {
+  const statement = summary.closedStatement;
+  const canPay = statement.status !== "PAID" && statement.status !== "NO_CHARGES";
+
+  return (
+    <article aria-label={`Extracto de ${summary.name}`} className="credit-card-statement stack-sm">
+      <div className="credit-card-statement-heading">
+        <div>
+          <strong>{summary.name}</strong>
+          <p>{summary.issuer}</p>
+        </div>
+        <StatusPill aria-label={`Estado del extracto: ${statusLabels[statement.status]}`} tone={statusTones[statement.status]}>{statusLabels[statement.status]}</StatusPill>
+      </div>
+      <div className="credit-card-figures">
+        <div aria-label="Extracto cerrado" className="credit-card-figure" role="group">
+          <span>Extracto cerrado</span>
+          <strong>{formatCop(statement.amount)}</strong>
+        </div>
+        {statement.status !== "NO_CHARGES" ? (
+          <>
+            <div aria-label="Pagado" className="credit-card-figure" role="group">
+              <span>Pagado</span>
+              <strong>{formatCop(statement.paidAmount)}</strong>
+            </div>
+            <div aria-label="Pendiente" className="credit-card-figure credit-card-figure-pending" role="group">
+              <span>Pendiente</span>
+              <strong>{formatCop(statement.remainingAmount)}</strong>
+            </div>
+          </>
+        ) : null}
+      </div>
+      <dl className="credit-card-facts">
+        <div>
+          <dt>Periodo</dt>
+          <dd>{formatDate(statement.periodStart)} – {formatDate(statement.periodEnd)}</dd>
+        </div>
+        <div>
+          <dt>Fecha límite de pago</dt>
+          <dd>{formatDate(statement.dueDate)}</dd>
+        </div>
+        <div>
+          <dt>Ciclo en curso</dt>
+          <dd>{formatCop(summary.inProgressCycle.amount)} · corta el {formatDate(summary.inProgressCycle.cutoffDate)}</dd>
+        </div>
+      </dl>
+      {statement.payments.length ? (
+        <div className="stack-sm">
+          <p className="credit-card-subtitle">Pagos</p>
+          <ul aria-label="Pagos del extracto" className="credit-card-payments">
+            {statement.payments.map((payment) => (
+              <li key={payment.id}>
+                <span>{formatDate(payment.paidAt)}</span>
+                <span>{payment.notes ?? ""}</span>
+                <strong>{formatCop(payment.amount)}</strong>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+      {canPay ? <StatementPaymentForm onRegistered={onRegistered} statement={statement} /> : null}
+      <StatementHistory creditCardId={summary.creditCardId} version={`${statement.id}:${statement.paidAmount}:${statement.status}`} />
+    </article>
+  );
+};
 
 export const CreditCardsPage = () => {
   const [cardsState, setCardsState] = useState<Loadable<CreditCardView[]>>(initialState);
@@ -124,7 +300,7 @@ export const CreditCardsPage = () => {
         if (!ignore) setStatementState({ data, error: null, loading: false });
       })
       .catch((error) => {
-        if (!ignore) setStatementState({ data: null, error: errorMessage(error, "Could not load current statements."), loading: false });
+        if (!ignore) setStatementState({ data: null, error: errorMessage(error, "No se pudieron cargar los extractos."), loading: false });
       });
 
     void api
@@ -133,7 +309,7 @@ export const CreditCardsPage = () => {
         if (!ignore) applyCards(data);
       })
       .catch((error) => {
-        if (!ignore) setCardsState({ data: null, error: errorMessage(error, "Could not load credit cards."), loading: false });
+        if (!ignore) setCardsState({ data: null, error: errorMessage(error, "No se pudieron cargar las tarjetas."), loading: false });
       });
 
     return () => {
@@ -141,10 +317,18 @@ export const CreditCardsPage = () => {
     };
   }, []);
 
-  const refreshAfterMutation = async () => {
-    const [cards, statements] = await Promise.all([api.getCreditCards("all"), api.getCurrentCreditCardStatements()]);
-    applyCards(cards);
-    setStatementState({ data: statements, error: null, loading: false });
+  const refresh = async (success: string) => {
+    setMessage(null);
+    setMutationError(null);
+    try {
+      const [cards, statements] = await Promise.all([api.getCreditCards("all"), api.getCurrentCreditCardStatements()]);
+      applyCards(cards);
+      setStatementState({ data: statements, error: null, loading: false });
+      setMessage(success);
+    } catch (error) {
+      setMessage(success);
+      setMutationError(`El cambio se guardó, pero no se pudo actualizar la información. ${errorMessage(error, "Recargá la página.")}`);
+    }
   };
 
   const completeMutation = async (action: () => Promise<unknown>, success: string) => {
@@ -155,171 +339,162 @@ export const CreditCardsPage = () => {
     try {
       await action();
     } catch (error) {
-      setMutationError(errorMessage(error, "Could not save the credit card."));
+      setMutationError(errorMessage(error, "No se pudo guardar la tarjeta."));
       setSubmitting(false);
       return false;
     }
 
-    try {
-      await refreshAfterMutation();
-      setMessage(success);
-    } catch (error) {
-      setMessage(success);
-      setMutationError(`The credit card change was saved, but cards and statement periods could not be refreshed. ${errorMessage(error, "Please refresh the page.")}`);
-    } finally {
-      setSubmitting(false);
-    }
-
+    await refresh(success);
+    setSubmitting(false);
     return true;
   };
 
   const createCard = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const input = cardInput(newCard);
-
     if (!validCardInput(input)) {
       setMutationError(validationMessage);
       return;
     }
-
-    if (await completeMutation(() => api.createCreditCard(input), "Credit card created.")) {
-      setNewCard(emptyCardForm());
-    }
+    if (await completeMutation(() => api.createCreditCard(input), "Tarjeta creada.")) setNewCard(emptyCardForm());
   };
 
   const updateCard = async (card: CreditCardView) => {
     const input = cardInput(editCards[card.id] ?? emptyCardForm());
-
     if (!validCardInput(input)) {
       setMutationError(validationMessage);
       return;
     }
-
-    await completeMutation(() => api.updateCreditCard(card.id, input), "Credit card updated.");
+    await completeMutation(() => api.updateCreditCard(card.id, input), "Tarjeta actualizada.");
   };
 
   const changeLifecycle = async (card: CreditCardView) => {
     await completeMutation(
       () => (card.active ? api.inactivateCreditCard(card.id) : api.activateCreditCard(card.id)),
-      card.active ? "Credit card inactivated." : "Credit card reactivated.",
+      card.active ? "Tarjeta desactivada." : "Tarjeta reactivada.",
     );
   };
 
   const statements = statementState.data?.cards ?? [];
-  const closedStatementTotal = sumBucketAmounts(statements, "closedStatement");
-  const inProgressCycleTotal = sumBucketAmounts(statements, "inProgressCycle");
+  const pendingTotal = statements.reduce((total, summary) => total + summary.closedStatement.remainingAmount, 0);
+  const inProgressTotal = statements.reduce((total, summary) => total + summary.inProgressCycle.amount, 0);
+  const hasNoCards = !cardsState.loading && !cardsState.error && cardsState.data?.length === 0;
+
+  const createForm = (
+    <form aria-label="Crear tarjeta" className="credit-card-form" onSubmit={createCard}>
+      <CardFormFields disabled={submitting} form={newCard} onChange={(field, value) => setNewCard((current) => ({ ...current, [field]: value }))} />
+      <Button disabled={submitting} type="submit">Crear tarjeta</Button>
+    </form>
+  );
 
   return (
     <section className="page stack-lg">
       <header className="page-header">
         <div>
-          <p className="eyebrow">Credit Cards</p>
-          <h1>Credit Cards</h1>
-          <p>Manage your cards alongside their current statement periods and consumption.</p>
+          <p className="eyebrow">Deuda con el banco</p>
+          <h1>Tarjetas de crédito</h1>
+          <p>Revisá tus extractos, registrá los pagos y administrá tus tarjetas.</p>
         </div>
       </header>
 
-      <Card aria-label="Current credit card state" className="stack-md">
-        <SectionHeader
-          description="Closed statement periods and in-progress consumption are provided separately by the credit-card API."
-          title="Credit card statement periods"
-        />
-        {statementState.loading ? <p>Loading credit card statement periods...</p> : null}
-        {statementState.error ? <FeedbackBanner tone="error">{statementState.error}</FeedbackBanner> : null}
-        {!statementState.loading && !statementState.error && statements.length === 0 ? <p>No credit-card statement periods are available yet.</p> : null}
+      {message ? <FeedbackBanner tone="success">{message}</FeedbackBanner> : null}
+      {mutationError ? <FeedbackBanner tone="error">{mutationError}</FeedbackBanner> : null}
 
-        {statements.length > 0 ? (
-          <div className="dashboard-kpi-grid">
-            <KpiCard
-              detail={`Amount from ${statements.length} closed statement period${statements.length === 1 ? "" : "s"}`}
-              label="Closed statement total"
-              trend={closedStatementTotal > 0 ? "negative" : "neutral"}
-              value={formatMoney(closedStatementTotal)}
-            />
-            <KpiCard
-              detail={`New consumption from ${statements.length} open cycle${statements.length === 1 ? "" : "s"}`}
-              label="In-progress cycle total"
-              trend={inProgressCycleTotal > 0 ? "negative" : "neutral"}
-              value={formatMoney(inProgressCycleTotal)}
-            />
-          </div>
-        ) : null}
-      </Card>
+      {hasNoCards ? (
+        <Card aria-label="Sin tarjetas" className="stack-md">
+          <SectionHeader
+            description="Creá tu primera tarjeta con su día de corte y de pago. Después, al registrar un gasto en Mes activo, elegí la tarjeta y acá vas a ver el extracto de cada corte para registrar sus pagos."
+            title="Todavía no tenés tarjetas"
+          />
+          {createForm}
+        </Card>
+      ) : null}
+
+      {statementState.loading ? <p>Cargando extractos...</p> : null}
+      {statementState.error ? <FeedbackBanner tone="error">{statementState.error}</FeedbackBanner> : null}
 
       {statements.length > 0 ? (
-        <Card aria-label="Statement breakdown by card" className="stack-md">
-          <SectionHeader title="Statement breakdown by card" />
-          <div className="stack-sm">
-            {statements.map((statement) => (
-              <article className="budget-line align-start" key={statement.creditCardId}>
-                <div>
-                  <strong>{statement.name}</strong>
-                  <p>{statement.issuer}</p>
-                  <p>Closed statement: {formatMoney(statement.closedStatement.amount)} · {formatPeriod(statement.closedStatement)}</p>
-                  <p>Due date: {formatDate(statement.closedStatement.dueDate)} · Cutoff: {formatDate(statement.closedStatement.cutoffDate)}</p>
-                  <p>In-progress cycle: {formatMoney(statement.inProgressCycle.amount)} · {formatPeriod(statement.inProgressCycle)}</p>
-                  <p>Cutoff: {formatDate(statement.inProgressCycle.cutoffDate)}</p>
-                </div>
-                <StatusPill tone="neutral">App-estimated</StatusPill>
-              </article>
+        <Card aria-label="Extractos" className="stack-md">
+          <SectionHeader
+            description="El extracto cerrado se guarda con su monto al cortar. Pagarlo no cambia tu disponible del mes: el gasto ya se descontó al comprar."
+            title="Extractos"
+          />
+          <div className="credit-card-summary">
+            <section aria-label="Pendiente por pagar" className={`credit-card-summary-item${pendingTotal > 0 ? " credit-card-figure-pending" : ""}`}>
+              <span>Pendiente por pagar</span>
+              <strong>{formatCop(pendingTotal)}</strong>
+              <small>Saldo de los extractos cerrados</small>
+            </section>
+            <section aria-label="Ciclo en curso" className="credit-card-summary-item">
+              <span>Ciclo en curso</span>
+              <strong>{formatCop(inProgressTotal)}</strong>
+              <small>Consumos desde el último corte</small>
+            </section>
+          </div>
+          <div className="credit-card-statement-grid">
+            {statements.map((summary) => (
+              <StatementCard key={summary.creditCardId} onRegistered={refresh} summary={summary} />
             ))}
           </div>
         </Card>
       ) : null}
 
-      <Card aria-label="Credit card inventory" className="stack-md">
-        <SectionHeader description="Create, update, and manage the active status of your cards." title="Cards" />
-        <form aria-label="Create credit card" className="row gap-sm wrap align-start" onSubmit={createCard}>
-          <CardFormFields
-            disabled={submitting}
-            form={newCard}
-            onChange={(field, value) => setNewCard((current) => ({ ...current, [field]: value }))}
-          />
-          <Button disabled={submitting} type="submit">Create card</Button>
-        </form>
+      {!hasNoCards ? (
+        <Card aria-label="Tus tarjetas" className="stack-md">
+          <SectionHeader description="Creá, editá, desactivá o reactivá tus tarjetas." title="Tus tarjetas" />
+          {cardsState.loading ? <p>Cargando tarjetas...</p> : null}
+          {cardsState.error ? (
+            <>
+              <FeedbackBanner tone="error">{cardsState.error}</FeedbackBanner>
+              <p>Los extractos siguen visibles aunque no se pudo cargar el listado de tarjetas.</p>
+            </>
+          ) : null}
 
-        {message ? <FeedbackBanner tone="success">{message}</FeedbackBanner> : null}
-        {mutationError ? <FeedbackBanner tone="error">{mutationError}</FeedbackBanner> : null}
-        {cardsState.loading ? <p>Loading credit cards...</p> : null}
-        {cardsState.error ? (
-          <>
-            <FeedbackBanner tone="error">{cardsState.error}</FeedbackBanner>
-            <p>Statement data remains visible while card inventory could not load.</p>
-          </>
-        ) : null}
-        {!cardsState.loading && !cardsState.error && cardsState.data?.length === 0 ? <p>No credit cards are registered yet.</p> : null}
+          {cardsState.data?.length ? (
+            <div className="stack-sm">
+              {cardsState.data.map((card) => {
+                const form = editCards[card.id] ?? emptyCardForm();
+                const updateForm = (field: keyof CardForm, value: string) => {
+                  setEditCards((current) => ({ ...current, [card.id]: { ...form, [field]: value } }));
+                };
 
-        {cardsState.data?.length ? (
-          <div className="stack-sm">
-            {cardsState.data.map((card) => {
-              const form = editCards[card.id] ?? emptyCardForm();
-              const updateForm = (field: keyof CardForm, value: string) => {
-                setEditCards((current) => ({ ...current, [card.id]: { ...form, [field]: value } }));
-              };
-
-              return (
-                <article className="budget-line align-start" key={card.id}>
-                  <div className="stack-sm grow">
-                    <div>
-                      <strong>{card.name}</strong>
-                      <p>{card.issuer} · Limit: {card.limit === null ? "unavailable" : formatMoney(card.limit)}</p>
-                      <p>Closing day {card.closingDay} · Due day {card.dueDay}</p>
+                return (
+                  <article aria-label={`Tarjeta ${card.name}`} className="credit-card-item stack-sm" key={card.id}>
+                    <div className="credit-card-statement-heading">
+                      <div>
+                        <strong>{card.name}</strong>
+                        <p>
+                          {card.issuer} · {card.limit === null ? "Sin cupo registrado" : `Cupo: ${formatCop(card.limit)}`} · Corte día {card.closingDay} · Pago día {card.dueDay}
+                        </p>
+                      </div>
+                      <StatusPill aria-label={`Estado de la tarjeta: ${card.active ? "Activa" : "Inactiva"}`} tone={card.active ? "success" : "neutral"}>{card.active ? "Activa" : "Inactiva"}</StatusPill>
                     </div>
-                    <CardStatus card={card} />
-                  </div>
-                  <form aria-label={`Edit ${card.name}`} className="row gap-sm wrap align-start" onSubmit={(event) => { event.preventDefault(); void updateCard(card); }}>
-                    <CardFormFields disabled={submitting} form={form} onChange={updateForm} />
-                    <Button disabled={submitting} type="submit">Save changes</Button>
-                    <Button disabled={submitting} onClick={() => void changeLifecycle(card)} type="button" variant="tertiary">
-                      {card.active ? "Inactivate" : "Reactivate"}
-                    </Button>
-                  </form>
-                </article>
-              );
-            })}
-          </div>
-        ) : null}
-      </Card>
+                    <details className="credit-card-disclosure">
+                      <summary>Editar tarjeta</summary>
+                      <form aria-label={`Editar ${card.name}`} className="credit-card-form" onSubmit={(event) => { event.preventDefault(); void updateCard(card); }}>
+                        <CardFormFields disabled={submitting} form={form} onChange={updateForm} />
+                        <Button disabled={submitting} type="submit">Guardar cambios</Button>
+                      </form>
+                    </details>
+                    <div>
+                      <Button disabled={submitting} onClick={() => void changeLifecycle(card)} type="button" variant="tertiary">
+                        {card.active ? "Desactivar" : "Reactivar"}
+                      </Button>
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          ) : null}
+
+          {cardsState.data?.length ? (
+            <>
+              <h2 className="credit-card-subtitle">Agregar otra tarjeta</h2>
+              {createForm}
+            </>
+          ) : null}
+        </Card>
+      ) : null}
     </section>
   );
 };

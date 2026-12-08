@@ -40,6 +40,8 @@ for (const width of [1280, 320]) {
     const capture = page.getByRole("region", { name: "Registrar gasto", exact: true });
     const ledger = page.getByRole("region", { name: "Movimientos del mes" });
     await expect(ledger.locator("article")).toHaveCount(5);
+    // Filters are folded by default (RM-027 S6); open them as a user would.
+    await ledger.getByRole("button", { name: /^Filtrar gastos/ }).click();
     await expect(ledger.getByLabel("Filtrar por categoría")).toBeEnabled();
     await capture.getByLabel("Monto", { exact: true }).fill("34567");
     await capture.getByLabel("Descripción (opcional)", { exact: true }).fill("Borrador conservado");

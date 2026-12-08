@@ -126,13 +126,44 @@ export type CreditCardStatementBucketView = {
   amount: number;
 };
 
+export type CreditCardStatementStatus = "PENDING" | "PARTIAL" | "PAID" | "OVERDUE" | "NO_CHARGES";
+
+export type CreditCardStatementPaymentView = {
+  id: string;
+  amount: number;
+  paidAt: string;
+  notes: string | null;
+};
+
+/** A closed statement frozen by the server, with its payment situation. Payments never change monthly availability. */
+export type CreditCardStoredStatementView = CreditCardStatementBucketView & {
+  id: string;
+  creditCardId: string;
+  dueDate: string;
+  paidAmount: number;
+  remainingAmount: number;
+  status: CreditCardStatementStatus;
+  payments: CreditCardStatementPaymentView[];
+};
+
 export type CreditCardStatementSummaryView = {
   creditCardId: string;
   name: string;
   issuer: string;
   limit: number | null;
-  closedStatement: CreditCardStatementBucketView & { dueDate: string };
+  closedStatement: CreditCardStoredStatementView;
   inProgressCycle: CreditCardStatementBucketView;
+};
+
+export type CreditCardStatementHistoryView = {
+  creditCardId: string;
+  statements: CreditCardStoredStatementView[];
+};
+
+export type RegisterCreditCardStatementPaymentInput = {
+  amount: number;
+  paidAt: string;
+  notes: string | null;
 };
 
 export type CreditCardStatementSummaryListView = {
@@ -334,8 +365,8 @@ export type UpdateMonthlyIncomeInput = {
   notes?: string | null;
 };
 
-export type ClosureAllocation = { availableMoney: number; carryAmount: number; excludedAmount: number };
-export type CloseMonthInput = Pick<ClosureAllocation, "carryAmount" | "excludedAmount">;
+export type ClosureAllocation = { availableMoney: number; carryAmount: number; excludedAmount: number; shortfallAmount?: number };
+export type CloseMonthInput = Pick<ClosureAllocation, "carryAmount" | "excludedAmount"> & { shortfallAmount?: number; acknowledgedWarningsKey?: string };
 
 export type Month = {
   openingBalance?: number;
@@ -377,6 +408,9 @@ export type ClosureBudgetVariance = {
 };
 
 export type ClosureReview = {
+  requiresAcknowledgement: boolean;
+  warningsKey: string | null;
+  shortfallAmount: number;
   requiresDisposition?: boolean;
   closureAllocation?: ClosureAllocation | null;
   monthId: string;
@@ -389,13 +423,4 @@ export type ClosureReview = {
   canClose: boolean;
 };
 
-export type ClosureActionInput = {
-  monthId: string;
-  type: "SURPLUS_TO_POCKET_ON_CLOSE" | "DEFICIT_COVER_FROM_SUBCATEGORY" | "DEFICIT_COVER_FROM_POCKET";
-  sourceSubcategoryId?: string;
-  targetSubcategoryId?: string;
-  sourcePocketId?: string;
-  targetPocketId?: string;
-  amount?: number;
-  description?: string;
-};
+

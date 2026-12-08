@@ -4,11 +4,22 @@ Use this file to capture real-use frictions and follow-up ideas before they beco
 
 ## Agreed order
 
-1. Small daily-use fixes, together: translate server error messages, currency format while typing, collapsible pocket movements.
-2. RM-027 UI diagnosis, before any serious screen redesign.
-3. Credit cards: screen improvements and statement payments as one piece of work.
-4. Recurring expenses and recurring incomes together.
-5. Excel export last, so it includes the data added by the previous items.
+Goal (2026-11-26): reach a stable, frozen v1.0 to study, defend and include in a portfolio. User: "tengo que poder defender este proyecto a pezar de lo que hice con IA".
+
+### v1.0 (frozen scope)
+
+1. [x] Small daily-use fixes, together: translate server error messages, currency format while typing, collapsible pocket movements (PR #228).
+2. [x] Decide the monthly-closure rule for overspent subcategories with positive general availability (`docs/product/monthly-closure.md`, "Decidido (2026-11-26)"): warn and confirm instead of blocking; negative availability also closes with confirmation, optional pocket cover, next month starts at $0; remove cover from another subcategory.
+2b. [x] Implement the decided monthly-closure rule (PR #231).
+3. [x] RM-027 UI diagnosis (2026-11-27, `docs/product/rm027-ui-direction-audit.md`).
+3b. [x] RM-027 targeted fixes S1–S8 (`odd/tasks/rm027-v1-ui-fixes.md`).
+4. [x] Credit cards: screen improvements and statement payments as one bounded piece of work (`odd/tasks/credit-card-statement-payments.md`; decided 2026-12-03: payment is a record only, A + B scope, history from now on).
+5. [ ] Freeze v1.0: README, seed/demo data (never personal data), screenshots or demo, architecture and decision docs (`odd/tasks/v1-freeze.md`).
+
+### v1.1 (public roadmap, after v1.0)
+
+- Recurring expenses and recurring incomes together.
+- Excel export last, so it includes the data added by the previous items.
 
 ## Inbox
 

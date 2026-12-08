@@ -1,6 +1,5 @@
 import type {
   BusinessDate,
-  ClosureActionInput,
   CloseMonthInput,
   ClosureReview,
   BasicMonthlyReport,
@@ -8,8 +7,11 @@ import type {
   CreateDebtInput,
   CreateCreditCardInput,
   CreditCardListFilter,
+  CreditCardStatementHistoryView,
   CreditCardStatementSummaryListView,
+  CreditCardStoredStatementView,
   CreditCardView,
+  RegisterCreditCardStatementPaymentInput,
   CreateMonthCategoryInput,
   CreateMonthSubcategoryInput,
   CreateMonthlyIncomeInput,
@@ -135,6 +137,22 @@ export const api = {
   async getCurrentCreditCardStatements(): Promise<CreditCardStatementSummaryListView> {
     const response = await fetch("/api/credit-cards/statements/current");
     return readJson<CreditCardStatementSummaryListView>(response);
+  },
+  async getCreditCardStatements(creditCardId: string): Promise<CreditCardStatementHistoryView> {
+    const response = await fetch(`/api/credit-cards/${creditCardId}/statements`);
+    return readJson<CreditCardStatementHistoryView>(response);
+  },
+  async registerCreditCardStatementPayment(
+    statementId: string,
+    input: RegisterCreditCardStatementPaymentInput,
+    options: IdempotencyOptions = {},
+  ): Promise<CreditCardStoredStatementView> {
+    const response = await fetch(`/api/credit-cards/statements/${statementId}/payments`, {
+      method: "POST",
+      headers: jsonHeaders(options),
+      body: JSON.stringify(input),
+    });
+    return readJson<CreditCardStoredStatementView>(response);
   },
   async createCreditCard(input: CreateCreditCardInput): Promise<CreditCardView> {
     const response = await fetch("/api/credit-cards", {
@@ -451,23 +469,6 @@ export const api = {
   },
   async getClosureReview(monthId: string): Promise<ClosureReview> {
     const response = await fetch(`/api/months/${monthId}/closure-review`);
-    return readJson<ClosureReview>(response);
-  },
-  async applyClosureAction(input: ClosureActionInput, options: IdempotencyOptions = {}): Promise<ClosureReview> {
-    const response = await fetch(`/api/months/${input.monthId}/closure-actions`, {
-      method: "POST",
-      headers: jsonHeaders(options),
-      body: JSON.stringify({
-        type: input.type,
-        sourceSubcategoryId: input.sourceSubcategoryId,
-        targetSubcategoryId: input.targetSubcategoryId,
-        sourcePocketId: input.sourcePocketId,
-        targetPocketId: input.targetPocketId,
-        amount: input.amount,
-        description: input.description,
-      }),
-    });
-
     return readJson<ClosureReview>(response);
   },
   async closeMonth(monthId: string, input?: CloseMonthInput): Promise<Month> {

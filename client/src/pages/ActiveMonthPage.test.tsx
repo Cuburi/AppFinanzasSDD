@@ -423,7 +423,7 @@ describe("ActiveMonthPage", () => {
     const expenseCategory = await screen.findByLabelText("Categoría del gasto");
     const expenseSubcategory = screen.getByLabelText("Subcategoría del gasto");
     expect(expenseSubcategory).toBeDisabled();
-    expect(screen.getByRole("option", { name: "Sin categoría (Uncategorized)" })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: "Sin categoría" })).toBeInTheDocument();
     await user.selectOptions(expenseCategory, "cat-home");
     await user.selectOptions(expenseSubcategory, "sub-home-transport");
     await user.selectOptions(expenseCategory, "cat-travel");
@@ -667,7 +667,7 @@ describe("ActiveMonthPage", () => {
     expect(financialSurface).toHaveTextContent("Efectivo disponible");
     expect(financialSurface).not.toHaveTextContent("Presupuesto utilizado");
     expect(within(financialSurface).getByRole("region", { name: "Disponible del mes" })).toHaveClass("financial-primary");
-    expect(within(financialSurface).getByRole("status", { name: "Success: Mes seguro" })).toBeInTheDocument();
+    expect(within(financialSurface).getByRole("status", { name: "Success: Disponible positivo" })).toBeInTheDocument();
     const heroDepth = financialSurface.querySelector(".financial-hero-depth");
     expect(heroDepth).toHaveAttribute("aria-hidden", "true");
     expect(heroDepth?.querySelector(".financial-month-pulse-line")).toBeInTheDocument();
@@ -962,7 +962,7 @@ describe("ActiveMonthPage", () => {
     const expenseForm = (await screen.findByRole("button", { name: "Registrar gasto" })).closest("form");
     if (!expenseForm) throw new Error("Missing expense form.");
 
-    expect(within(expenseForm).getByRole("option", { name: "Sin categoría (Uncategorized)" })).toBeInTheDocument();
+    expect(within(expenseForm).getByRole("option", { name: "Sin categoría" })).toBeInTheDocument();
     expect(within(expenseForm).getByLabelText("Subcategoría del gasto")).toBeDisabled();
     await user.type(within(expenseForm).getByLabelText("Monto", { selector: "input" }), "20");
     await user.click(within(expenseForm).getByRole("button", { name: "Registrar gasto" }));
