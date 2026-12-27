@@ -1,5 +1,5 @@
 import { Prisma, type PrismaClient } from "../../../../lib/prisma-client.js";
-import type { CreditCardStatementRepository, StoredCreditCardStatement } from "../../application/ports/credit-card-statement-repository.port.js";
+import type { CreditCardStatementRepository, StoredCreditCardStatement, StoredStatementPurchase } from "../../application/ports/credit-card-statement-repository.port.js";
 
 import { businessDateFromPrisma, businessDateToPrisma } from "../../../../shared/business-date.js";
 
@@ -17,12 +17,12 @@ type StatementRecord = {
   payments: Array<{ id: string; amount: DecimalLike; paidAt: Date; notes: string | null }>;
 };
 
-const includePayments = { payments: { orderBy: [{ paidAt: "asc" as const }, { createdAt: "asc" as const }] } };
+export const includePayments = { payments: { orderBy: [{ paidAt: "asc" as const }, { createdAt: "asc" as const }] } };
 
 const toNumber = (value: DecimalLike) => Number(value.toString());
 const toDecimal = (amount: number) => new Prisma.Decimal(amount.toFixed(2));
 
-const mapStatement = (record: StatementRecord): StoredCreditCardStatement => ({
+export const mapStatement = (record: StatementRecord): StoredCreditCardStatement => ({
   id: record.id,
   creditCardId: record.creditCardId,
   periodStart: businessDateFromPrisma(record.periodStart),
@@ -38,6 +38,40 @@ const mapStatement = (record: StatementRecord): StoredCreditCardStatement => ({
     notes: payment.notes,
   })),
 });
+
+type TransactionClient = Prisma.TransactionClient;
+
+/** Locks the statement row so concurrent payments and item payments are checked one at a time. */
+export const lockStatement = async (tx: TransactionClient, ownerId: string, statementId: string): Promise<StoredCreditCardStatement | null> => {
+  const locked = await tx.$queryRaw<Array<{ id: string }>>`
+    SELECT s."id" FROM "CreditCardStatement" s
+    JOIN "CreditCard" c ON c."id" = s."creditCardId"
+    WHERE s."id" = ${statementId} AND c."ownerId" = ${ownerId}
+    FOR UPDATE OF s`;
+  if (locked.length === 0) return null;
+  return mapStatement(await tx.creditCardStatement.findUniqueOrThrow({ where: { id: statementId }, include: includePayments }));
+};
+
+/** Card expenses of the statement period (same window the frozen amount was summed over), oldest first. */
+export const listStatementPurchases = async (
+  client: Pick<PrismaClient, "movement">,
+  creditCardId: string,
+  periodStart: string,
+  periodEnd: string,
+): Promise<StoredStatementPurchase[]> => {
+  const records = await client.movement.findMany({
+    where: { type: "EXPENSE", creditCardId, occurredAt: { gte: businessDateToPrisma(periodStart), lte: businessDateToPrisma(periodEnd) } },
+    orderBy: [{ occurredAt: "asc" }, { createdAt: "asc" }, { id: "asc" }],
+    select: { id: true, description: true, amount: true, occurredAt: true, _count: { select: { paidStatementPurchases: true } } },
+  });
+  return records.map((record) => ({
+    id: record.id,
+    description: record.description,
+    amount: toNumber(record.amount),
+    occurredAt: businessDateFromPrisma(record.occurredAt),
+    paid: record._count.paidStatementPurchases > 0,
+  }));
+};
 
 const isUniqueViolation = (error: unknown) => error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002";
 
@@ -73,6 +107,10 @@ export const createCreditCardStatementPrismaRepository = (db: PrismaClient): Cre
     return record ? mapStatement(record) : null;
   },
 
+  listPurchases(creditCardId, periodStart, periodEnd) {
+    return listStatementPurchases(db, creditCardId, periodStart, periodEnd);
+  },
+
   async listByCard(creditCardId) {
     const records = await db.creditCardStatement.findMany({ where: { creditCardId }, orderBy: { cutoffDate: "desc" }, include: includePayments });
     return records.map(mapStatement);
@@ -81,15 +119,9 @@ export const createCreditCardStatementPrismaRepository = (db: PrismaClient): Cre
   async addPayment(ownerId, statementId, payment, guard) {
     return db.$transaction(async (tx) => {
       // Lock the statement so concurrent payments are checked one at a time against the remaining balance.
-      const locked = await tx.$queryRaw<Array<{ id: string }>>`
-        SELECT s."id" FROM "CreditCardStatement" s
-        JOIN "CreditCard" c ON c."id" = s."creditCardId"
-        WHERE s."id" = ${statementId} AND c."ownerId" = ${ownerId}
-        FOR UPDATE OF s`;
-      if (locked.length === 0) return null;
-
-      const current = await tx.creditCardStatement.findUniqueOrThrow({ where: { id: statementId }, include: includePayments });
-      guard(mapStatement(current));
+      const current = await lockStatement(tx, ownerId, statementId);
+      if (!current) return null;
+      guard(current);
       await tx.creditCardStatementPayment.create({
         data: { statementId, amount: toDecimal(payment.amount), paidAt: businessDateToPrisma(payment.paidAt), notes: payment.notes },
       });

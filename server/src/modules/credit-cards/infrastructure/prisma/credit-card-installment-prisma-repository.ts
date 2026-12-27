@@ -23,12 +23,12 @@ type PurchaseRecord = {
 
 type TransactionClient = Prisma.TransactionClient;
 
-const includeInstallments = { installments: { orderBy: { number: "asc" as const } } };
+export const includeInstallments = { installments: { orderBy: { number: "asc" as const } } };
 
 const toNumber = (value: DecimalLike) => Number(value.toString());
 const toDecimal = (amount: number) => new Prisma.Decimal(amount.toFixed(2));
 
-const mapPurchase = (record: PurchaseRecord): StoredCreditCardInstallmentPurchase => ({
+export const mapPurchase = (record: PurchaseRecord): StoredCreditCardInstallmentPurchase => ({
   id: record.id,
   creditCardId: record.creditCardId,
   description: record.description,
@@ -89,7 +89,7 @@ const installmentRows = (purchase: NewCreditCardInstallmentPurchase) =>
   }));
 
 /** Locks the purchase row so edits, deletes and (later) payments are checked one at a time. */
-const lockPurchase = async (tx: TransactionClient, ownerId: string, id: string) => {
+export const lockPurchase = async (tx: TransactionClient, ownerId: string, id: string) => {
   const locked = await tx.$queryRaw<Array<{ id: string }>>`
     SELECT p."id" FROM "CreditCardInstallmentPurchase" p
     JOIN "CreditCard" c ON c."id" = p."creditCardId"

@@ -1,6 +1,7 @@
 import { type Response, Router } from "express";
 
 import { runIdempotentCreate, type IdempotencyStore } from "../../../lib/idempotency.js";
+import { InstallmentFundingError, InstallmentPaymentConflictError } from "../application/use-cases/credit-card-installment-payment-use-cases.js";
 import { InstallmentPurchaseLockedError, InstallmentPurchaseNotFoundError } from "../application/use-cases/credit-card-installment-use-cases.js";
 import { CreditCardNotFoundError, CreditCardStatementNotFoundError, CreditCardStatementPaymentError } from "../application/use-cases/credit-card-use-cases.js";
 import { CreditCardValidationError } from "../domain/credit-card.js";
@@ -15,6 +16,8 @@ import type {
   InstallmentPurchaseInput,
   InstallmentPurchaseListView,
   InstallmentPurchaseView,
+  PayOffInstallmentPurchaseInput,
+  RegisterItemPaymentInput,
   RegisterStatementPaymentInput,
   UpdateCreditCardInput,
 } from "../shared/types.js";
@@ -22,6 +25,8 @@ import {
   parseCreateCreditCardInput,
   parseCreditCardListFilter,
   parseInstallmentPurchaseInput,
+  parsePayOffInstallmentPurchaseInput,
+  parseRegisterItemPaymentInput,
   parseRegisterStatementPaymentInput,
   parseUpdateCreditCardInput,
 } from "./credit-cards.schemas.js";
@@ -36,6 +41,8 @@ export type CreditCardsHttpService = {
   inactivateCreditCard: (ownerId: string, id: string) => Promise<CreditCardView>;
   listCardStatements: (ownerId: string, creditCardId: string) => Promise<CreditCardStatementHistoryView>;
   registerStatementPayment: (ownerId: string, statementId: string, input: RegisterStatementPaymentInput) => Promise<CreditCardStoredStatementView>;
+  registerStatementItemPayment: (ownerId: string, statementId: string, input: RegisterItemPaymentInput) => Promise<CreditCardStoredStatementView>;
+  payOffInstallmentPurchase: (ownerId: string, purchaseId: string, input: PayOffInstallmentPurchaseInput) => Promise<InstallmentPurchaseView>;
   registerInstallmentPurchase: (ownerId: string, creditCardId: string, input: InstallmentPurchaseInput) => Promise<InstallmentPurchaseView>;
   listInstallmentPurchases: (ownerId: string, creditCardId: string) => Promise<InstallmentPurchaseListView>;
   updateInstallmentPurchase: (ownerId: string, purchaseId: string, input: InstallmentPurchaseInput) => Promise<InstallmentPurchaseView>;
@@ -51,6 +58,14 @@ const statusForError = (error: unknown) => {
   if (error instanceof CreditCardStatementPaymentError || error instanceof InstallmentPurchaseLockedError) return 409;
   if (error instanceof CreditCardValidationError) return error.statusCode;
   return 400;
+};
+
+/** Answers the rules of an installment payment know: they are final for an Idempotency-Key. Anything else is unexpected. */
+const paymentRuleStatus = (error: unknown): number | null => {
+  if (error instanceof CreditCardStatementNotFoundError || error instanceof InstallmentPurchaseNotFoundError) return 404;
+  if (error instanceof CreditCardStatementPaymentError || error instanceof InstallmentPaymentConflictError) return 409;
+  if (error instanceof CreditCardValidationError || error instanceof InstallmentFundingError) return error.statusCode;
+  return null;
 };
 
 const handleError = (response: Response, error: unknown) => {
@@ -127,6 +142,69 @@ export const createCreditCardsRouter = ({
       response.status(result.statusCode).json(result.body);
     } catch {
       response.status(500).json({ message: "No se pudo registrar el pago. Intentá de nuevo." });
+    }
+  });
+
+  // Item payments (S9): the chosen purchases and installments of a statement, each installment with its own source.
+  // Same idempotency contract as statement payments; the funding module's rule errors keep their status and message.
+  router.post("/credit-cards/statements/:id/item-payments", async (request, response) => {
+    let input: RegisterItemPaymentInput;
+    try {
+      input = parseRegisterItemPaymentInput(request.body);
+    } catch (error) {
+      response.status(400).json({ message: readMessage(error) });
+      return;
+    }
+
+    try {
+      const result = await runIdempotentCreate({
+        request,
+        scope: "POST /api/credit-cards/statements/:id/item-payments",
+        store: idempotencyStore,
+        execute: async () => {
+          try {
+            return { statusCode: 201, body: await service.registerStatementItemPayment(ownerProvider(), request.params.id, input) };
+          } catch (error) {
+            const statusCode = paymentRuleStatus(error);
+            if (statusCode !== null) return { statusCode, body: { message: (error as Error).message } };
+            throw error;
+          }
+        },
+      });
+      response.status(result.statusCode).json(result.body);
+    } catch {
+      response.status(500).json({ message: "No se pudo registrar el pago. Intentá de nuevo." });
+    }
+  });
+
+  // Pay off the rest of a purchase (S12) with one source.
+  router.post("/credit-cards/installment-purchases/:id/payoff", async (request, response) => {
+    let input: PayOffInstallmentPurchaseInput;
+    try {
+      input = parsePayOffInstallmentPurchaseInput(request.body);
+    } catch (error) {
+      response.status(400).json({ message: readMessage(error) });
+      return;
+    }
+
+    try {
+      const result = await runIdempotentCreate({
+        request,
+        scope: "POST /api/credit-cards/installment-purchases/:id/payoff",
+        store: idempotencyStore,
+        execute: async () => {
+          try {
+            return { statusCode: 200, body: await service.payOffInstallmentPurchase(ownerProvider(), request.params.id, input) };
+          } catch (error) {
+            const statusCode = paymentRuleStatus(error);
+            if (statusCode !== null) return { statusCode, body: { message: (error as Error).message } };
+            throw error;
+          }
+        },
+      });
+      response.status(result.statusCode).json(result.body);
+    } catch {
+      response.status(500).json({ message: "No se pudo saldar la compra. Intentá de nuevo." });
     }
   });
 

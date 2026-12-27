@@ -97,6 +97,9 @@ const createStatementStore = () => {
       const row = rows.find((candidate) => candidate.id === id);
       return row ? copy(row) : null;
     },
+    async listPurchases() {
+      return [];
+    },
     async listByCard(creditCardId) {
       return rows.filter((row) => row.creditCardId === creditCardId).sort((a, b) => b.cutoffDate.localeCompare(a.cutoffDate)).map(copy);
     },
@@ -170,13 +173,13 @@ test("credit card use cases return separate closed and open statement buckets fo
     [
       {
         creditCardId: "card-1",
-        closedStatement: { id: "st-1", creditCardId: "card-1", periodStart: "2026-05-16", periodEnd: "2026-06-15", cutoffDate: "2026-06-15", dueDate: "2026-07-12", amount: 125.5, purchasesAmount: 125.5, installments: [], installmentsAmount: 0, installmentsPaidAmount: 0, purchasesPaidAmount: 0, paidAmount: 0, remainingAmount: 125.5, status: "PENDING", payments: [] },
+        closedStatement: { id: "st-1", creditCardId: "card-1", periodStart: "2026-05-16", periodEnd: "2026-06-15", cutoffDate: "2026-06-15", dueDate: "2026-07-12", purchases: [], amount: 125.5, purchasesAmount: 125.5, installments: [], installmentsAmount: 0, installmentsPaidAmount: 0, purchasesPaidAmount: 0, paidAmount: 0, remainingAmount: 125.5, status: "PENDING", payments: [] },
         inProgressCycle: { periodStart: "2026-06-16", periodEnd: "2026-07-15", cutoffDate: "2026-07-15", amount: 75, purchasesAmount: 75, installments: [], installmentsAmount: 0, installmentsPaidAmount: 0 },
         debt: { totalDebt: 200.5, remainingInstallments: 0, paidInFull: false },
       },
       {
         creditCardId: "card-2",
-        closedStatement: { id: "st-2", creditCardId: "card-2", periodStart: "2026-05-16", periodEnd: "2026-06-15", cutoffDate: "2026-06-15", dueDate: "2026-07-12", amount: 0, purchasesAmount: 0, installments: [], installmentsAmount: 0, installmentsPaidAmount: 0, purchasesPaidAmount: 0, paidAmount: 0, remainingAmount: 0, status: "NO_CHARGES", payments: [] },
+        closedStatement: { id: "st-2", creditCardId: "card-2", periodStart: "2026-05-16", periodEnd: "2026-06-15", cutoffDate: "2026-06-15", dueDate: "2026-07-12", purchases: [], amount: 0, purchasesAmount: 0, installments: [], installmentsAmount: 0, installmentsPaidAmount: 0, purchasesPaidAmount: 0, paidAmount: 0, remainingAmount: 0, status: "NO_CHARGES", payments: [] },
         inProgressCycle: { periodStart: "2026-06-16", periodEnd: "2026-07-15", cutoffDate: "2026-07-15", amount: 20, purchasesAmount: 20, installments: [], installmentsAmount: 0, installmentsPaidAmount: 0 },
         debt: { totalDebt: 20, remainingInstallments: 0, paidInFull: true },
       },
@@ -318,6 +321,7 @@ test("S14: a v1.0 statement (includesInstallments=false) keeps its numbers and n
     periodEnd: "2026-06-15",
     cutoffDate: "2026-06-15",
     dueDate: "2026-07-12",
+    purchases: [],
     amount: 100_000,
     purchasesAmount: 100_000,
     installments: [],

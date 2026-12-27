@@ -42,7 +42,7 @@ const normalizeDescription = (value: string) => {
   return description;
 };
 
-const toPurchaseView = (purchase: StoredCreditCardInstallmentPurchase): InstallmentPurchaseView => ({
+export const toPurchaseView = (purchase: StoredCreditCardInstallmentPurchase): InstallmentPurchaseView => ({
   id: purchase.id,
   creditCardId: purchase.creditCardId,
   description: purchase.description,

@@ -15,7 +15,7 @@ import type {
 import type { CreditCardInstallmentRepository, StoredCreditCardInstallmentLine } from "../ports/credit-card-installment-repository.port.js";
 import type { CreditCardMovementSummaryPort } from "../ports/credit-card-movement-summary.port.js";
 import type { CreditCardRepository } from "../ports/credit-card-repository.port.js";
-import type { CreditCardStatementRepository, StoredCreditCardStatement } from "../ports/credit-card-statement-repository.port.js";
+import type { CreditCardStatementRepository, StoredCreditCardStatement, StoredStatementPurchase } from "../ports/credit-card-statement-repository.port.js";
 
 import { businessDateFromPrisma, businessDateToPrisma, todayInBogota } from "../../../../shared/business-date.js";
 
@@ -53,7 +53,12 @@ const toInstallmentViews = (lines: StoredCreditCardInstallmentLine[]): CreditCar
   lines.map((line) => ({ id: line.id, description: line.description, number: line.number, installmentCount: line.installmentCount, amount: line.amount, paid: line.paid }));
 
 /** v1.0 statements (includesInstallments=false) never show installments (S14). */
-const toStoredStatementView = (statement: StoredCreditCardStatement, today: string, cutoffLines: StoredCreditCardInstallmentLine[]): CreditCardStoredStatementView => {
+export const toStoredStatementView = (
+  statement: StoredCreditCardStatement,
+  today: string,
+  cutoffLines: StoredCreditCardInstallmentLine[],
+  purchases: StoredStatementPurchase[],
+): CreditCardStoredStatementView => {
   const lines = statement.includesInstallments ? cutoffLines.filter((line) => line.cutoffDate === statement.cutoffDate) : [];
   const summary = summarizeStatement({ purchasesAmount: statement.amount, dueDate: statement.dueDate, today, payments: statement.payments, installments: lines });
   return {
@@ -63,6 +68,7 @@ const toStoredStatementView = (statement: StoredCreditCardStatement, today: stri
     periodEnd: statement.periodEnd,
     cutoffDate: statement.cutoffDate,
     dueDate: statement.dueDate,
+    purchases: purchases.map((purchase) => ({ ...purchase })),
     amount: summary.amount,
     purchasesAmount: statement.amount,
     installments: toInstallmentViews(lines),
@@ -147,7 +153,7 @@ export const createCreditCardUseCases = ({
       });
       const cutoffs = [periods.inProgressCycle.cutoffDate, ...(stored.includesInstallments ? [stored.cutoffDate] : [])];
       const lines = await installments.listInstallmentsByCutoffs(card.id, cutoffs);
-      const closedStatement = toStoredStatementView(stored, todayDay, lines);
+      const closedStatement = toStoredStatementView(stored, todayDay, lines, await statements.listPurchases(card.id, stored.periodStart, stored.periodEnd));
       const debt = summarizeCardDebt({
         closedRemainingAmount: closedStatement.remainingAmount,
         closedStatus: closedStatement.status,
@@ -177,7 +183,11 @@ export const createCreditCardUseCases = ({
     const todayDay = businessToday(todayInstant);
     const stored = await statements.listByCard(card.id);
     const lines = await installments.listInstallmentsByCutoffs(card.id, stored.filter((statement) => statement.includesInstallments).map((statement) => statement.cutoffDate));
-    return { creditCardId: card.id, statements: stored.map((statement) => toStoredStatementView(statement, todayDay, lines)) };
+    const views: CreditCardStoredStatementView[] = [];
+    for (const statement of stored) {
+      views.push(toStoredStatementView(statement, todayDay, lines, await statements.listPurchases(card.id, statement.periodStart, statement.periodEnd)));
+    }
+    return { creditCardId: card.id, statements: views };
   },
 
   /** Records that the bank statement was (partly) paid. It is not a movement: availability already counted the card expenses. */
@@ -196,7 +206,7 @@ export const createCreditCardUseCases = ({
     });
     if (!updated) throw new CreditCardStatementNotFoundError();
     const lines = updated.includesInstallments ? await installments.listInstallmentsByCutoffs(updated.creditCardId, [updated.cutoffDate]) : [];
-    return toStoredStatementView(updated, todayDay, lines);
+    return toStoredStatementView(updated, todayDay, lines, await statements.listPurchases(updated.creditCardId, updated.periodStart, updated.periodEnd));
   },
 
   async getCreditCard(ownerId: string, id: string) {

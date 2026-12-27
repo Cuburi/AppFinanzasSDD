@@ -21,7 +21,7 @@ Las fechas son días de calendario en hora de Colombia.
 
 ## Pagos del extracto
 
-En un extracto cerrado se puede **registrar un pago** con monto, fecha y una nota opcional. Se permiten varios pagos parciales hasta saldar el extracto. El pago de un extracto cubre solo sus **compras** (los consumos a una cuota): un pago mayor que el saldo pendiente de compras se rechaza ("El pago supera el saldo pendiente de compras del extracto." cuando el extracto tiene cuotas; "El pago supera el saldo pendiente del extracto.", como en v1.0, cuando no las tiene), igual que un pago a un extracto sin compras ("Este extracto no tiene consumos para pagar."). Las cuotas del extracto no se pagan con este monto; se pagan por ítem en una tarea posterior.
+En un extracto cerrado se puede **registrar un pago** con monto, fecha y una nota opcional. Se permiten varios pagos parciales hasta saldar el extracto. El pago de un extracto cubre solo sus **compras** (los consumos a una cuota): un pago mayor que el saldo pendiente de compras se rechaza ("El pago supera el saldo pendiente de compras del extracto." cuando el extracto tiene cuotas; "El pago supera el saldo pendiente del extracto.", como en v1.0, cuando no las tiene), igual que un pago a un extracto sin compras ("Este extracto no tiene consumos para pagar."). Las cuotas del extracto no se pagan con este monto; se pagan por ítem (ver "Pagar por ítem").
 
 **Pagar el extracto no cambia el Disponible del mes.** El gasto ya se descontó al comprar; el pago solo registra que se saldó la deuda con el banco. Si el pago sale de un bolsillo, se registra aparte como retiro del bolsillo.
 
@@ -41,7 +41,7 @@ El historial de cada tarjeta lista sus extractos guardados, del más reciente al
 
 Una compra con tarjeta se puede registrar en **2 a 120 cuotas**, sin intereses: solo capital. Una compra a una sola cuota sigue siendo un gasto normal que se descuenta completo del mes de compra (ver "Gastos con tarjeta y disponible"); el modelo de cuotas es solo para 2 o más.
 
-- **Registrar no toca el mes.** La compra a cuotas no es un movimiento y no cambia el Disponible; las cuotas se cobran en los extractos y el pago de cada una llega en una tarea posterior.
+- **Registrar no toca el mes.** La compra a cuotas no es un movimiento y no cambia el Disponible; las cuotas se cobran en los extractos y cada una se paga eligiendo su fuente (ver "Pagar por ítem").
 - **Reparto.** Cuotas iguales al peso (total ÷ cuotas, hacia abajo); la última absorbe la diferencia: $1.000.000 en 3 cuotas = $333.333 + $333.333 + $333.334.
 - **Corte de cada cuota.** La cuota 1 cae en el primer corte que incluye la compra (compra el 20 de diciembre con corte el 6 → corte del 6 de enero); la cuota 2 en el corte siguiente, y así. El día de corte se ajusta al último día de meses cortos.
 - **Compras en curso.** Se puede indicar cuántas cuotas ya se pagaron antes de usar la app (de 0 a cuotas − 1). Esas cuotas cuentan como pagadas, sin efecto en ningún mes ni saldo.
@@ -55,13 +55,48 @@ Una compra con tarjeta se puede registrar en **2 a 120 cuotas**, sin intereses: 
 - **Totales.** `purchasesAmount` es el monto congelado de las compras a una cuota; `installments` lista las cuotas (compra, número y total de cuotas, monto, si está pagada); `amount` es el total a pagar del mes (compras + cuotas); `paidAmount` suma los pagos de compras y las cuotas pagadas; `remainingAmount` y `status` se calculan sobre el total. Un extracto solo con cuotas no es "Sin consumos". El ciclo en curso muestra lo mismo, con las cuotas de su corte.
 - **Deuda total y "estoy a paz".** Cada tarjeta trae `debt`: `totalDebt` (saldo pendiente del extracto cerrado + compras a una cuota del ciclo en curso + todas las cuotas sin pagar que no están dentro del extracto cerrado), `remainingInstallments` (cuotas sin pagar de la tarjeta) y `paidInFull`, que es verdadero cuando el extracto cerrado está pagado o no tiene consumos. Se muestran por separado: puedes haber pagado el mes y aun así tener deuda por cuotas futuras. La deuda no incluye saldos pendientes de extractos cerrados anteriores al último.
 
-Todavía no incluido: el pago de cuotas con su fuente llega en una tarea posterior.
+### Pagar por ítem
+
+Un extracto cerrado se paga **marcando los ítems que cubre el pago**: las compras a una cuota (gastos con tarjeta del período, con casilla) y las cuotas del extracto. Cada extracto expone `purchases` (`id`, `description`, `amount`, `occurredAt`, `paid`) junto a `installments`, para que el formulario muestre las casillas. Solo las cuotas piden una **fuente**, que se elige en cada pago (la primera cuota también):
+
+| Fuente | Efecto |
+|---|---|
+| `CURRENT_MONTH` + subcategoría | Registra un gasto del mes activo en esa subcategoría (no efectivo, **sin tarjeta**, para que no cuente otra vez como compra del extracto): baja el Disponible del mes y el de la subcategoría. Descripción: "Cuota 3/12 · Celular · Visa". |
+| `POCKET` + bolsillo | Retira el monto del bolsillo (mismo retiro de bolsillo que existe hoy): baja el saldo del bolsillo, no el Disponible. |
+| `EXTERNAL` | Marca la cuota como pagada sin cambiar ningún saldo en la app. |
+
+- **Reglas de cada fuente.** Son las del módulo de ciclo mensual, sin cambios: mes activo y no cerrado, fecha del pago dentro del mes, subcategoría del mes, bolsillo existente y con fondos suficientes. Sus errores llegan con su estado y mensaje (por ejemplo 409 "No hay un mes activo para registrar el pago de la cuota.", 409 "Los meses cerrados no se pueden modificar.", 400 "La fecha del gasto debe estar dentro del mes vinculado.", 404 "No se encontró la subcategoría en este mes.", 409 "Fondos insuficientes para este retiro del bolsillo.").
+- **Compras.** Las compras marcadas se guardan como **un pago** del extracto por la suma de sus montos (sin efecto en el mes), con un vínculo por compra: una compra pagada no se puede pagar otra vez. El monto no puede superar el saldo pendiente de compras del extracto.
+- **Una cuota, un movimiento.** Cada cuota pagada con mes o bolsillo crea su propio movimiento. Con un pago en la app la compra queda bloqueada (no se edita ni se borra).
+- **Todo o nada.** El pago se valida y se guarda en **una sola transacción de base de datos** junto con los movimientos de fondeo (el adaptador de tarjetas reutiliza la transacción del ciclo mensual y su reintento ante conflictos de serialización). Si una cuota falla (por ejemplo, el bolsillo no tiene fondos para la segunda), no queda nada a medias: ni cuotas marcadas, ni pagos, ni movimientos.
+- **Borrar un gasto ya pagado.** El gasto de una compra pagada por ítem no se puede borrar mientras exista su vínculo de pago. Si se borra el movimiento de fondeo de una cuota, la cuota sigue pagada y pierde la referencia al movimiento.
+
+### Saldar una compra
+
+Un botón paga **todo lo que falta** de una compra a cuotas, con una sola fuente (misma elección que una cuota). Con mes o bolsillo se crea **un solo movimiento por el total restante** ("Saldo de compra · Celular · Visa (cuotas 2 a 4)"); todas las cuotas pendientes quedan pagadas con ese movimiento. Si no queda nada por pagar se rechaza (409).
 
 ## Contrato HTTP
 
-- `GET /api/credit-cards/statements/current` → por tarjeta activa, `closedStatement` (con `id`, `amount` total, `purchasesAmount`, `purchasesPaidAmount`, `installments`, `installmentsAmount`, `installmentsPaidAmount`, `paidAmount`, `remainingAmount`, `status` y `payments`), `inProgressCycle` (mismos campos de monto y cuotas) y `debt` (`totalDebt`, `remainingInstallments`, `paidInFull`). La primera consulta tras un corte guarda el extracto.
+- `GET /api/credit-cards/statements/current` → por tarjeta activa, `closedStatement` (con `id`, `amount` total, `purchases`, `purchasesAmount`, `purchasesPaidAmount`, `installments`, `installmentsAmount`, `installmentsPaidAmount`, `paidAmount`, `remainingAmount`, `status` y `payments`), `inProgressCycle` (mismos campos de monto y cuotas) y `debt` (`totalDebt`, `remainingInstallments`, `paidInFull`). La primera consulta tras un corte guarda el extracto.
 - `POST /api/credit-cards/statements/:id/payments` con `{ "amount": 40000, "paidAt": "2026-07-20", "notes": "Abono" }` → 201 con el extracto actualizado. Acepta `Idempotency-Key`: un reintento con la misma clave se guarda una sola vez. 400 por monto (mayor que cero, máximo dos decimales), fecha o nota (máximo 200 caracteres) inválidos; 404 si el extracto no existe; 409 si el pago supera el saldo pendiente de compras o el extracto no tiene compras que pagar.
 - `GET /api/credit-cards/:id/statements` → `{ creditCardId, statements }`, del más reciente al más antiguo.
+
+- `POST /api/credit-cards/statements/:id/item-payments` → 201 con el extracto actualizado (mismos campos, con `purchases` marcadas como pagadas). Acepta `Idempotency-Key`: un reintento con la misma clave se guarda una sola vez; un fallo inesperado devuelve 500 y no se guarda para la clave. Cuerpo:
+
+  ```json
+  {
+    "paidAt": "2026-12-20",
+    "purchaseMovementIds": ["<id de un gasto con tarjeta del extracto>"],
+    "installments": [
+      { "installmentId": "<id>", "source": { "type": "CURRENT_MONTH", "subcategoryId": "<id de subcategoría del mes>" } },
+      { "installmentId": "<id>", "source": { "type": "POCKET", "pocketId": "<id>" } },
+      { "installmentId": "<id>", "source": { "type": "EXTERNAL" } }
+    ]
+  }
+  ```
+
+  `purchaseMovementIds` e `installments` son opcionales, pero debe haber al menos un ítem. 400 por fecha o fuente inválidas, sin ítems ("Selecciona al menos una compra o una cuota para pagar."), ítems repetidos, una compra o cuota que no pertenece al extracto ("La compra seleccionada no pertenece a este extracto." / "La cuota seleccionada no pertenece a este extracto."; un extracto v1.0 no tiene cuotas) o por una regla del ciclo mensual (400); 404 si el extracto no existe o por una regla del ciclo mensual (subcategoría o bolsillo inexistente); 409 si la compra o cuota ya está pagada ("La compra seleccionada ya está pagada." / "La cuota seleccionada ya está pagada."), si las compras superan el saldo pendiente ("El pago supera el saldo pendiente de compras del extracto.") o por una regla del ciclo mensual (sin mes activo, mes cerrado, fondos insuficientes).
+- `POST /api/credit-cards/installment-purchases/:id/payoff` con `{ "paidAt": "2026-12-20", "source": { "type": "POCKET", "pocketId": "<id>" } }` → 200 con la compra (vista de compras a cuotas). Acepta `Idempotency-Key`. 400 por fecha o fuente inválidas; 404 ("No se encontró la compra a cuotas.") o por una regla del ciclo mensual; 409 si no queda nada por pagar ("La compra no tiene cuotas pendientes por pagar.") o por una regla del ciclo mensual.
 
 `status` toma los valores `PENDING`, `PARTIAL`, `PAID`, `OVERDUE` y `NO_CHARGES`.
 

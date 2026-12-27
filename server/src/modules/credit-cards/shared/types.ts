@@ -44,9 +44,20 @@ export type CreditCardStatementPaymentView = {
   notes: string | null;
 };
 
+/** A single-installment card expense of a statement period; `paid` once an item payment covered it (S9). */
+export type CreditCardStatementPurchaseView = {
+  id: string;
+  description: string | null;
+  amount: number;
+  occurredAt: string;
+  paid: boolean;
+};
+
 /** A stored (frozen) closed statement with its payment situation. */
 export type CreditCardStoredStatementView = CreditCardStatementBucketView & {
   id: string;
+  /** Card expenses of the statement period, so the payment form can list them with checkboxes (S9). */
+  purchases: CreditCardStatementPurchaseView[];
   creditCardId: string;
   dueDate: string;
   /** Sum of v1.0 amount payments; they only cover `purchasesAmount`. */
@@ -83,6 +94,23 @@ export type RegisterStatementPaymentInput = {
   amount: number;
   paidAt: string;
   notes: string | null;
+};
+
+/** Funding of one installment payment (S4); `EXTERNAL` changes no balance in the app. */
+export type InstallmentPaymentSourceInput =
+  | { type: "CURRENT_MONTH"; subcategoryId: string }
+  | { type: "POCKET"; pocketId: string }
+  | { type: "EXTERNAL" };
+
+export type RegisterItemPaymentInput = {
+  paidAt: string;
+  purchaseMovementIds: string[];
+  installments: Array<{ installmentId: string; source: InstallmentPaymentSourceInput }>;
+};
+
+export type PayOffInstallmentPurchaseInput = {
+  paidAt: string;
+  source: InstallmentPaymentSourceInput;
 };
 
 export type CreditCardStatementSummaryListView = {

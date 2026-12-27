@@ -1,5 +1,14 @@
 import { parseBusinessDate } from "../../../shared/business-date.js";
-import type { CreateCreditCardInput, CreditCardListFilter, InstallmentPurchaseInput, RegisterStatementPaymentInput, UpdateCreditCardInput } from "../shared/types.js";
+import type {
+  CreateCreditCardInput,
+  CreditCardListFilter,
+  InstallmentPaymentSourceInput,
+  InstallmentPurchaseInput,
+  PayOffInstallmentPurchaseInput,
+  RegisterItemPaymentInput,
+  RegisterStatementPaymentInput,
+  UpdateCreditCardInput,
+} from "../shared/types.js";
 
 const toNumber = (value: unknown): number => {
   if (typeof value === "number") return value;
@@ -119,4 +128,51 @@ export const parseInstallmentPurchaseInput = (payload: unknown): InstallmentPurc
     installmentsPaidBefore:
       raw.installmentsPaidBefore === undefined || raw.installmentsPaidBefore === null ? 0 : readWholeNumber(raw.installmentsPaidBefore, "Las cuotas ya pagadas deben ser un número entero."),
   };
+};
+
+const PAYMENT_SOURCE_MESSAGE = "La fuente de pago debe ser CURRENT_MONTH, POCKET o EXTERNAL.";
+
+/** Shape of the funding source of an installment payment; whether the subcategory or pocket exists is the funding module's rule. */
+const readPaymentSource = (value: unknown): InstallmentPaymentSourceInput => {
+  if (!value || typeof value !== "object") throw new Error(PAYMENT_SOURCE_MESSAGE);
+  const raw = value as { type?: unknown; subcategoryId?: unknown; pocketId?: unknown };
+  if (raw.type === "CURRENT_MONTH") return { type: "CURRENT_MONTH", subcategoryId: readText(raw.subcategoryId, "Subcategoría del mes") };
+  if (raw.type === "POCKET") return { type: "POCKET", pocketId: readText(raw.pocketId, "Bolsillo") };
+  if (raw.type === "EXTERNAL") return { type: "EXTERNAL" };
+  throw new Error(PAYMENT_SOURCE_MESSAGE);
+};
+
+const readPurchaseMovementIds = (value: unknown): string[] => {
+  if (value === undefined) return [];
+  if (!Array.isArray(value) || value.some((id) => typeof id !== "string" || id.trim() === "")) throw new Error("Las compras a pagar deben ser una lista de identificadores.");
+  return value.map((id: string) => id.trim());
+};
+
+const readInstallmentItems = (value: unknown): RegisterItemPaymentInput["installments"] => {
+  if (value === undefined) return [];
+  if (!Array.isArray(value)) throw new Error("Las cuotas a pagar deben ser una lista.");
+  return value.map((item) => {
+    const raw = item && typeof item === "object" ? (item as { installmentId?: unknown; source?: unknown }) : {};
+    return { installmentId: readText(raw.installmentId, "Cuota a pagar"), source: readPaymentSource(raw.source) };
+  });
+};
+
+const hasDuplicates = (values: string[]) => new Set(values).size !== values.length;
+
+export const parseRegisterItemPaymentInput = (payload: unknown): RegisterItemPaymentInput => {
+  if (!payload || typeof payload !== "object") throw new Error("Se requieren los datos del pago por ítems.");
+  const raw = payload as { paidAt?: unknown; purchaseMovementIds?: unknown; installments?: unknown };
+  const paidAt = parseBusinessDate(raw.paidAt, "La fecha del pago");
+  const purchaseMovementIds = readPurchaseMovementIds(raw.purchaseMovementIds);
+  const installments = readInstallmentItems(raw.installments);
+  if (purchaseMovementIds.length === 0 && installments.length === 0) throw new Error("Selecciona al menos una compra o una cuota para pagar.");
+  if (hasDuplicates(purchaseMovementIds)) throw new Error("Hay compras repetidas en el pago.");
+  if (hasDuplicates(installments.map((item) => item.installmentId))) throw new Error("Hay cuotas repetidas en el pago.");
+  return { paidAt, purchaseMovementIds, installments };
+};
+
+export const parsePayOffInstallmentPurchaseInput = (payload: unknown): PayOffInstallmentPurchaseInput => {
+  if (!payload || typeof payload !== "object") throw new Error("Se requieren los datos del pago de la compra.");
+  const raw = payload as { paidAt?: unknown; source?: unknown };
+  return { paidAt: parseBusinessDate(raw.paidAt, "La fecha del pago"), source: readPaymentSource(raw.source) };
 };
