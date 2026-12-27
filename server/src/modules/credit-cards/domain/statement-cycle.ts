@@ -68,6 +68,18 @@ const toStatementPeriod = (periodStart: Date, cutoff: Date): StatementPeriod => 
   to: cutoff,
 });
 
+/**
+ * The `count` statement cutoffs starting with the cutoff of the period that contains `day` (a purchase on the
+ * cutoff day belongs to that cutoff), one per month after it, clamped to short months like statements are.
+ */
+export const cutoffDatesFrom = (day: string, closingDay: number, count: number): string[] => {
+  const date = new Date(`${day}T00:00:00.000Z`);
+  const year = date.getUTCFullYear();
+  const monthIndex = date.getUTCMonth();
+  const firstMonthOffset = date <= clampedUtcDate(year, monthIndex, closingDay) ? 0 : 1;
+  return Array.from({ length: count }, (_, index) => dateKey(clampedUtcDate(year, monthIndex + firstMonthOffset + index, closingDay)));
+};
+
 export const calculateStatementPeriodSplit = ({ closingDay, dueDay, today }: StatementCycleInput): StatementPeriodSplit => {
   const todayDate = dateOnlyUtc(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate());
   const thisMonthCutoff = clampedUtcDate(todayDate.getUTCFullYear(), todayDate.getUTCMonth(), closingDay);
