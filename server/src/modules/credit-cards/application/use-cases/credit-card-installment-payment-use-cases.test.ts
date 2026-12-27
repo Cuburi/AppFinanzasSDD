@@ -14,7 +14,7 @@ const TODAY = new Date("2026-12-27T12:00:00.000Z");
 const OWNER = "owner-1";
 const CUTOFF = "2026-12-06";
 
-type Installment = { id: string; number: number; amount: number; cutoffDate: string; paidBeforeTracking: boolean; paidAt: string | null; paymentSource: string | null; movementId: string | null };
+type Installment = { id: string; number: number; amount: number; cutoffDate: string; paidBeforeTracking: boolean; paidAt: string | null; paymentSource: "CURRENT_MONTH" | "POCKET" | "EXTERNAL" | null; movementId: string | null };
 type World = {
   statements: Array<StoredCreditCardStatement & { ownerId: string }>;
   expenses: Array<{ id: string; creditCardId: string; description: string | null; amount: number; occurredAt: string }>;

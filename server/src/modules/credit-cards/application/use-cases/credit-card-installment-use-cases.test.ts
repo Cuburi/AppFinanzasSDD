@@ -120,6 +120,15 @@ test("registering plans installments with the card closing day, trims the descri
   assert.equal(rows.length, 1);
 });
 
+test("listing shows how each installment was paid and null when it has no source", async () => {
+  const { useCases, rows } = setup();
+  await useCases.registerInstallmentPurchase("owner-1", "card-1", input, TODAY);
+  Object.assign(rows[0]!.installments[0]!, { paidAt: "2027-01-10", paymentSource: "CURRENT_MONTH" });
+
+  const { purchases } = await useCases.listInstallmentPurchases("owner-1", "card-1");
+  assert.deepEqual(purchases[0]!.installments.map((i) => i.paymentSource), ["CURRENT_MONTH", null, null]);
+});
+
 test("an in-progress purchase registers paid-before installments with no other effect", async () => {
   const { useCases, rows } = setup();
   const view = await useCases.registerInstallmentPurchase("owner-1", "card-1", { ...input, installmentsPaidBefore: 2 }, TODAY);

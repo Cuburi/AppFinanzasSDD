@@ -4,6 +4,11 @@ import { Button, Card, FeedbackBanner, MoneyInput, SectionHeader, StatusPill } f
 import { formatCop, toMoneyInputValue } from "../lib/money";
 import { api } from "../lib/api";
 import { formatBusinessDate } from "../lib/businessDate";
+import { InstallmentPurchasesSection } from "../features/credit-cards/components/InstallmentPurchasesSection";
+import { StatementItemLists } from "../features/credit-cards/components/StatementItemLists";
+import { StatementItemPaymentForm } from "../features/credit-cards/components/StatementItemPaymentForm";
+import { errorMessage, newIdempotencyKey, todayInBogota } from "../features/credit-cards/model";
+import { useSourceOptions, type SourceOptions } from "../features/credit-cards/useSourceOptions";
 import type {
   CreditCardStatementHistoryView,
   CreditCardStatementStatus,
@@ -30,11 +35,6 @@ const statusTones: Record<CreditCardStatementStatus, "success" | "warning" | "da
   OVERDUE: "danger",
   NO_CHARGES: "neutral",
 };
-
-/** Payment dates default to today's calendar day in Colombia, like every business date in the app. */
-const todayInBogota = () => new Intl.DateTimeFormat("en-CA", { timeZone: "America/Bogota" }).format(new Date());
-
-const errorMessage = (error: unknown, fallback: string) => (error instanceof Error ? error.message : fallback);
 
 const emptyCardForm = () => ({ issuer: "", name: "", limit: "", closingDay: "", dueDay: "" });
 
@@ -102,6 +102,10 @@ const CardFormFields = ({ disabled, form, onChange }: { disabled: boolean; form:
   </>
 );
 
+/** What the v1.0 amount payment can still cover: the purchases part only; installments are paid per item (S9). */
+const purchasesRemaining = (statement: CreditCardStoredStatementView) =>
+  (statement.purchasesAmount ?? statement.amount) - (statement.purchasesPaidAmount ?? Math.max(0, statement.paidAmount - (statement.installmentsPaidAmount ?? 0)));
+
 const StatementPaymentForm = ({
   statement,
   onRegistered,
@@ -124,14 +128,14 @@ const StatementPaymentForm = ({
   const submit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const value = Number(amount);
-    if (!Number.isFinite(value) || value <= 0 || value > statement.remainingAmount) {
-      setError(`El pago debe ser mayor que cero y no puede superar el saldo pendiente (${formatCop(statement.remainingAmount)}).`);
+    if (!Number.isFinite(value) || value <= 0 || value > purchasesRemaining(statement)) {
+      setError(`El pago debe ser mayor que cero y no puede superar el saldo pendiente (${formatCop(purchasesRemaining(statement))}).`);
       return;
     }
 
     setSaving(true);
     setError(null);
-    idempotencyKey.current ??= globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random()}`;
+    idempotencyKey.current ??= newIdempotencyKey();
     try {
       await api.registerCreditCardStatementPayment(
         statement.id,
@@ -212,9 +216,12 @@ const StatementHistory = ({ creditCardId, version }: { creditCardId: string; ver
   );
 };
 
-const StatementCard = ({ summary, onRegistered }: { summary: CreditCardStatementSummaryView; onRegistered: (message: string) => Promise<void> }) => {
+const StatementCard = ({ summary, onRegistered, options }: { summary: CreditCardStatementSummaryView; onRegistered: (message: string) => Promise<void>; options: SourceOptions }) => {
   const statement = summary.closedStatement;
   const canPay = statement.status !== "PAID" && statement.status !== "NO_CHARGES";
+  const itemBased = statement.purchases !== undefined;
+  const hasUnpaidItems = (statement.purchases ?? []).some((purchase) => !purchase.paid) || (statement.installments ?? []).some((installment) => !installment.paid);
+  const { debt } = summary;
 
   return (
     <article aria-label={`Extracto de ${summary.name}`} className="credit-card-statement stack-sm">
@@ -243,6 +250,21 @@ const StatementCard = ({ summary, onRegistered }: { summary: CreditCardStatement
           </>
         ) : null}
       </div>
+      {debt ? (
+        <div className="credit-card-figures">
+          <div aria-label="Deuda total" className="credit-card-figure" role="group">
+            <span>Deuda total</span>
+            <strong>{formatCop(debt.totalDebt)}</strong>
+            <small>{debt.remainingInstallments === 1 ? "1 cuota por pagar" : `${debt.remainingInstallments} cuotas por pagar`}</small>
+          </div>
+          <div aria-label="A paz y salvo con el extracto" className={`credit-card-figure${debt.paidInFull ? " credit-card-figure-settled" : " credit-card-figure-pending"}`} role="group">
+            <span>A paz y salvo con el extracto</span>
+            <strong>{debt.paidInFull ? "Sí" : "No"}</strong>
+            <small>{debt.paidInFull ? "El extracto del mes está pagado." : "Queda saldo del extracto cerrado."}</small>
+          </div>
+        </div>
+      ) : null}
+      <StatementItemLists statement={statement} />
       <dl className="credit-card-facts">
         <div>
           <dt>Periodo</dt>
@@ -271,7 +293,8 @@ const StatementCard = ({ summary, onRegistered }: { summary: CreditCardStatement
           </ul>
         </div>
       ) : null}
-      {canPay ? <StatementPaymentForm onRegistered={onRegistered} statement={statement} /> : null}
+      {canPay && itemBased && hasUnpaidItems ? <StatementItemPaymentForm onRegistered={onRegistered} options={options} statement={statement} /> : null}
+      {canPay && !itemBased && purchasesRemaining(statement) > 0 ? <StatementPaymentForm onRegistered={onRegistered} statement={statement} /> : null}
       <StatementHistory creditCardId={summary.creditCardId} version={`${statement.id}:${statement.paidAmount}:${statement.status}`} />
     </article>
   );
@@ -285,6 +308,10 @@ export const CreditCardsPage = () => {
   const [submitting, setSubmitting] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [mutationError, setMutationError] = useState<string | null>(null);
+  // Bumped after every change so the installment purchase lists reload.
+  const [version, setVersion] = useState(0);
+  const sourceOptions = useSourceOptions();
+  const reloadSources = sourceOptions.reload;
 
   const applyCards = (cards: CreditCardView[]) => {
     setCardsState({ data: cards, error: null, loading: false });
@@ -324,6 +351,8 @@ export const CreditCardsPage = () => {
       const [cards, statements] = await Promise.all([api.getCreditCards("all"), api.getCurrentCreditCardStatements()]);
       applyCards(cards);
       setStatementState({ data: statements, error: null, loading: false });
+      setVersion((current) => current + 1);
+      reloadSources();
       setMessage(success);
     } catch (error) {
       setMessage(success);
@@ -378,6 +407,7 @@ export const CreditCardsPage = () => {
   const statements = statementState.data?.cards ?? [];
   const pendingTotal = statements.reduce((total, summary) => total + summary.closedStatement.remainingAmount, 0);
   const inProgressTotal = statements.reduce((total, summary) => total + summary.inProgressCycle.amount, 0);
+  const activeCards = (cardsState.data ?? []).filter((card) => card.active);
   const hasNoCards = !cardsState.loading && !cardsState.error && cardsState.data?.length === 0;
 
   const createForm = (
@@ -433,9 +463,21 @@ export const CreditCardsPage = () => {
           </div>
           <div className="credit-card-statement-grid">
             {statements.map((summary) => (
-              <StatementCard key={summary.creditCardId} onRegistered={refresh} summary={summary} />
+              <StatementCard key={summary.creditCardId} onRegistered={refresh} options={sourceOptions} summary={summary} />
             ))}
           </div>
+        </Card>
+      ) : null}
+
+      {activeCards.length > 0 ? (
+        <Card aria-label="Compras a cuotas" className="stack-md">
+          <SectionHeader
+            description="Registrá una compra en 2 o más cuotas sin intereses: no resta del mes al registrarla. Cada cuota se cobra en el extracto de su corte y la pagás eligiendo de dónde sale la plata."
+            title="Compras a cuotas"
+          />
+          {activeCards.map((card) => (
+            <InstallmentPurchasesSection card={card} key={card.id} onChanged={refresh} options={sourceOptions} version={version} />
+          ))}
         </Card>
       ) : null}
 

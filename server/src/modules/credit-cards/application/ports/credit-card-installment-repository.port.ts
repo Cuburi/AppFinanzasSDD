@@ -6,6 +6,8 @@ export type StoredCreditCardInstallment = {
   cutoffDate: string;
   paidBeforeTracking: boolean;
   paidAt: string | null;
+  /** Set when paid in the app; absent or null otherwise. */
+  paymentSource?: "CURRENT_MONTH" | "POCKET" | "EXTERNAL" | null;
 };
 
 export type StoredCreditCardInstallmentPurchase = {
@@ -31,6 +33,7 @@ export type StoredCreditCardInstallmentLine = {
   cutoffDate: string;
   /** Paid before tracking or paid in the app. */
   paid: boolean;
+  paymentSource?: "CURRENT_MONTH" | "POCKET" | "EXTERNAL" | null;
 };
 
 export type NewCreditCardInstallmentPurchase = Omit<StoredCreditCardInstallmentPurchase, "id" | "installments"> & {

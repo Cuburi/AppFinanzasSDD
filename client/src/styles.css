@@ -2155,3 +2155,25 @@ body {
   .active-month-dashboard .monthly-ledger-summary strong { overflow-wrap: normal; word-break: normal; }
   .active-month-dashboard .monthly-ledger-amount { grid-column: 2; grid-row: 2; text-align: left; }
 }
+
+/* Credit-card installments: statement item lists, item checklist, purchase cards. */
+.credit-card-figure > small { color: var(--color-text-muted); }
+.credit-card-figure-settled { border-color: var(--color-success-border); background: var(--color-success-bg); }
+.credit-card-items { display: grid; gap: var(--space-1); list-style: none; margin: 0; padding: 0; }
+.credit-card-items li { align-items: center; border-bottom: 1px solid var(--color-border); display: grid; gap: var(--space-2); grid-template-columns: 1fr auto auto; padding: var(--space-1) 0; }
+.credit-card-items li > strong { font-variant-numeric: tabular-nums; }
+.credit-card-total { font-variant-numeric: tabular-nums; font-weight: 700; margin: 0; }
+.credit-card-hint { color: var(--color-text-muted); margin: 0; }
+.credit-card-checklist { border: 1px solid var(--color-border); border-radius: var(--radius-md); display: grid; gap: var(--space-2); margin: 0; min-width: 0; padding: var(--space-3); }
+.credit-card-checklist > legend { font-weight: 700; padding: 0 var(--space-1); }
+.credit-card-check { align-items: center; display: flex; gap: var(--space-2); min-height: 44px; }
+.credit-card-check input { flex: none; height: 1.25rem; width: 1.25rem; }
+.credit-card-source { border: 1px dashed var(--color-border-strong); border-radius: var(--radius-md); margin: 0 0 0 var(--space-4); min-width: 0; padding: var(--space-2) var(--space-3); }
+.credit-card-source > legend { color: var(--color-text-muted); font-size: 0.85rem; padding: 0 var(--space-1); }
+.credit-card-purchase { border: 1px solid var(--color-border); border-radius: var(--radius-md); min-width: 0; padding: var(--space-3); }
+.credit-card-purchase p { margin: 0; }
+@media (max-width: 640px) {
+  .credit-card-items li { grid-template-columns: 1fr auto; }
+  .credit-card-items li > :nth-child(3) { grid-column: 1 / -1; }
+  .credit-card-source { margin-left: 0; }
+}

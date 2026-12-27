@@ -57,6 +57,9 @@ export const ActiveMonthPage = () => {
   const [expenseOccurredAt, setExpenseOccurredAt] = useState("");
   const [expensePaymentMethod, setExpensePaymentMethod] = useState<PaymentMethod>("NON_CASH");
   const [expenseCreditCardId, setExpenseCreditCardId] = useState("");
+  const [expenseInstallments, setExpenseInstallments] = useState("1");
+  // One key per intended installment purchase: a retry of the same data reuses it so the server stores it once.
+  const installmentPurchaseKey = useRef<{ signature: string; key: string } | null>(null);
   const [editingExpenseId, setEditingExpenseId] = useState<string | null>(null);
   const [expenseHistory, setExpenseHistory] = useState<ExpenseHistoryItem[]>([]);
   const [expenseHistoryMonthId, setExpenseHistoryMonthId] = useState<string | null>(null);
@@ -258,6 +261,7 @@ export const ActiveMonthPage = () => {
     setExpenseOccurredAt(monthData ? defaultMovementDate(monthData) : "");
     setExpensePaymentMethod("NON_CASH");
     setExpenseCreditCardId("");
+    setExpenseInstallments("1");
     setEditingExpenseId(null);
   };
 
@@ -344,6 +348,7 @@ export const ActiveMonthPage = () => {
     setExpenseOccurredAt(expense.occurredAt);
     setExpensePaymentMethod(expense.paymentMethod);
     setExpenseCreditCardId(expense.paymentMethod === "CASH" ? "" : expense.creditCardId ?? "");
+    setExpenseInstallments("1");
     setEditingExpenseId(expense.id);
   };
 
@@ -375,13 +380,17 @@ export const ActiveMonthPage = () => {
   const handleExpensePaymentMethodChange = (event: React.ChangeEvent<HTMLSelectElement>) => {
     const paymentMethod = event.target.value as PaymentMethod;
     setExpensePaymentMethod(paymentMethod);
-    if (paymentMethod === "CASH") setExpenseCreditCardId("");
+    if (paymentMethod === "CASH") {
+      setExpenseCreditCardId("");
+      setExpenseInstallments("1");
+    }
   };
 
   const handleExpenseCreditCardChange = (event: React.ChangeEvent<HTMLSelectElement>) => {
     const creditCardId = event.target.value;
     setExpenseCreditCardId(creditCardId);
     if (creditCardId) setExpensePaymentMethod("NON_CASH");
+    else setExpenseInstallments("1");
   };
 
   const handleHistoryCreditCardChange = (event: React.ChangeEvent<HTMLSelectElement>) => {
@@ -412,9 +421,47 @@ export const ActiveMonthPage = () => {
     setSubcategoryDefaultPocketId(subcategory.defaultPocketId ?? "");
   };
 
+  /** S15: with 2+ installments the card purchase is not a month expense; each installment is paid later choosing its source. */
+  const handleInstallmentPurchase = async (installmentCount: number) => {
+    if (!activeMonth || !expenseCreditCardId) return;
+    const description = expenseDescription.trim();
+    const totalAmount = parseAmountInput(expenseAmount);
+    if (!Number.isInteger(installmentCount) || installmentCount < 2 || installmentCount > 120) {
+      setExpenseFeedback({ kind: "error", text: "Las cuotas deben ser un número entero entre 1 y 120." });
+      return;
+    }
+    if (description === "") {
+      setExpenseFeedback({ kind: "error", text: "Escribí una descripción para registrar la compra a cuotas." });
+      return;
+    }
+    const input = { description, totalAmount, installmentCount, purchaseDate: expenseOccurredAt || defaultMovementDate(activeMonth) };
+    const signature = JSON.stringify([expenseCreditCardId, input]);
+    if (installmentPurchaseKey.current?.signature !== signature) {
+      installmentPurchaseKey.current = { signature, key: globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random()}` };
+    }
+
+    setExpenseSubmitting(true);
+    setExpenseFeedback(null);
+    try {
+      await api.createInstallmentPurchase(expenseCreditCardId, input, { idempotencyKey: installmentPurchaseKey.current.key });
+      installmentPurchaseKey.current = null;
+      resetExpenseForm();
+      setExpenseFeedback({ kind: "success", text: "Compra a cuotas registrada. No reduce el Disponible de este mes: cada cuota se descuenta cuando la pagues. Mirá el avance y pagá las cuotas en Tarjetas de crédito, sección «Compras a cuotas»." });
+    } catch (submitError) {
+      setExpenseFeedback({ kind: "error", text: submitError instanceof Error ? submitError.message : "No se pudo registrar la compra a cuotas." });
+    } finally {
+      setExpenseSubmitting(false);
+    }
+  };
+
   const handleExpense = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!activeMonth || !canMutateActiveMonth) return;
+    const installmentCount = Number(expenseInstallments);
+    if (expenseCreditCardId && !editingExpenseId && installmentCount !== 1) {
+      await handleInstallmentPurchase(installmentCount);
+      return;
+    }
     const input = {
       monthId: activeMonth.id,
       sourceSubcategoryId: expenseSubcategoryId || null,
@@ -835,10 +882,10 @@ export const ActiveMonthPage = () => {
       formId="expense-form"
       mode={editingExpenseId ? "edit" : "create"}
       onSubmit={handleExpense}
-      primaryFields={<><label className="field expense-amount-field"><span>Monto</span><MoneyInput ref={expenseAmountInputRef} value={expenseAmount} onValueChange={setExpenseAmount} required /></label><div className="expense-category-fields"><label className="field expense-category-field"><span>Categoría del gasto</span><select value={expenseCategoryId} onChange={handleExpenseCategoryChange}><option value="">Sin categoría</option>{activeMonth.categories.map((category) => <option key={category.id} value={category.id}>{category.name}</option>)}</select></label><label className="field expense-subcategory-field"><span>Subcategoría del gasto</span><select disabled={!expenseCategory} required={Boolean(expenseCategory)} value={expenseSubcategoryId} onChange={(event) => setExpenseSubcategoryId(event.target.value)}><option value="">{expenseCategory ? "Selecciona una subcategoría" : "Selecciona primero una categoría"}</option>{expenseCategory?.subcategories.map((subcategory) => <option key={subcategory.id} value={subcategory.id}>{subcategory.name} ({formatCop(subcategory.available)})</option>)}</select></label></div></>}
+      primaryFields={<><label className="field expense-amount-field"><span>Monto</span><MoneyInput ref={expenseAmountInputRef} value={expenseAmount} onValueChange={setExpenseAmount} required /></label><div className="expense-category-fields"><label className="field expense-category-field"><span>Categoría del gasto</span><select value={expenseCategoryId} onChange={handleExpenseCategoryChange}><option value="">Sin categoría</option>{activeMonth.categories.map((category) => <option key={category.id} value={category.id}>{category.name}</option>)}</select></label><label className="field expense-subcategory-field"><span>Subcategoría del gasto</span><select disabled={!expenseCategory} required={Boolean(expenseCategory) && !(expenseCreditCardId && !editingExpenseId && Number(expenseInstallments) !== 1)} value={expenseSubcategoryId} onChange={(event) => setExpenseSubcategoryId(event.target.value)}><option value="">{expenseCategory ? "Selecciona una subcategoría" : "Selecciona primero una categoría"}</option>{expenseCategory?.subcategories.map((subcategory) => <option key={subcategory.id} value={subcategory.id}>{subcategory.name} ({formatCop(subcategory.available)})</option>)}</select></label></div></>}
       purpose={editingExpenseId ? "Corrección del mes" : "Movimiento del mes"}
       slipRef={expenseSlipRef}
-      supportingFields={<><label className="field"><span>Fecha del gasto</span><input type="date" value={expenseOccurredAt || defaultMovementDate(activeMonth)} onChange={(event) => setExpenseOccurredAt(event.target.value)} required /></label><label className="field"><span>Método de pago</span><select value={expensePaymentMethod} onChange={handleExpensePaymentMethodChange} required><option value="NON_CASH">No efectivo</option><option value="CASH">Efectivo</option></select></label><label className="field"><span>Tarjeta de crédito (opcional)</span><select value={expenseCreditCardId} onChange={handleExpenseCreditCardChange}><option value="">Sin tarjeta / efectivo</option>{activeCreditCards.map((card) => <option key={card.id} value={card.id}>{formatCreditCardLabel(card)}</option>)}</select></label><label className="field expense-description-field"><span>Descripción (opcional)</span><input value={expenseDescription} onChange={(event) => setExpenseDescription(event.target.value)} /></label></>}
+      supportingFields={<><label className="field"><span>Fecha del gasto</span><input type="date" value={expenseOccurredAt || defaultMovementDate(activeMonth)} onChange={(event) => setExpenseOccurredAt(event.target.value)} required /></label><label className="field"><span>Método de pago</span><select value={expensePaymentMethod} onChange={handleExpensePaymentMethodChange} required><option value="NON_CASH">No efectivo</option><option value="CASH">Efectivo</option></select></label><label className="field"><span>Tarjeta de crédito (opcional)</span><select value={expenseCreditCardId} onChange={handleExpenseCreditCardChange}><option value="">Sin tarjeta / efectivo</option>{activeCreditCards.map((card) => <option key={card.id} value={card.id}>{formatCreditCardLabel(card)}</option>)}</select></label>{expenseCreditCardId && !editingExpenseId ? <label className="field"><span>Cuotas</span><input inputMode="numeric" type="number" value={expenseInstallments} onChange={(event) => setExpenseInstallments(event.target.value)} /></label> : null}<label className="field expense-description-field"><span>{expenseCreditCardId && !editingExpenseId && Number(expenseInstallments) > 1 ? "Descripción" : "Descripción (opcional)"}</span><input value={expenseDescription} onChange={(event) => setExpenseDescription(event.target.value)} /></label></>}
       title={editingExpenseId ? "Corregir gasto registrado" : "Registrar gasto"}
       variant="primary"
     />

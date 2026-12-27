@@ -713,3 +713,69 @@ describe("credit card statement API", () => {
     expect(fetch).toHaveBeenNthCalledWith(2, "/api/credit-cards/card-1/statements");
   });
 });
+
+describe("credit card installment API", () => {
+  beforeEach(() => { vi.stubGlobal("fetch", vi.fn()); });
+  afterEach(() => { vi.unstubAllGlobals(); });
+
+  const purchaseInput = { description: "Celular", totalAmount: 1200000, installmentCount: 12, purchaseDate: "2026-12-20", installmentsPaidBefore: 3 };
+
+  it("registers, lists, edits and deletes installment purchases", async () => {
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(new Response(JSON.stringify({ id: "ip-1" }), { status: 201 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ creditCardId: "card-1", purchases: [] }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ id: "ip-1" }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }));
+
+    await expect(api.createInstallmentPurchase("card-1", purchaseInput, { idempotencyKey: "ip-key" })).resolves.toEqual({ id: "ip-1" });
+    expect(fetch).toHaveBeenNthCalledWith(1, "/api/credit-cards/card-1/installment-purchases", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "Idempotency-Key": "ip-key" },
+      body: JSON.stringify(purchaseInput),
+    });
+    await expect(api.getInstallmentPurchases("card-1")).resolves.toEqual({ creditCardId: "card-1", purchases: [] });
+    expect(fetch).toHaveBeenNthCalledWith(2, "/api/credit-cards/card-1/installment-purchases");
+    await api.updateInstallmentPurchase("ip-1", purchaseInput);
+    expect(fetch).toHaveBeenNthCalledWith(3, "/api/credit-cards/installment-purchases/ip-1", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(purchaseInput),
+    });
+    await expect(api.deleteInstallmentPurchase("ip-1")).resolves.toBeUndefined();
+    expect(fetch).toHaveBeenNthCalledWith(4, "/api/credit-cards/installment-purchases/ip-1", { method: "DELETE" });
+  });
+
+  it("surfaces the server message when a purchase is locked", async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(new Response(JSON.stringify({ message: "La compra ya tiene cuotas pagadas en la app; no se puede editar ni borrar." }), { status: 409 }));
+    await expect(api.deleteInstallmentPurchase("ip-1")).rejects.toThrow("La compra ya tiene cuotas pagadas en la app; no se puede editar ni borrar.");
+  });
+
+  it("posts item payments and pay-offs with an Idempotency-Key", async () => {
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(new Response(JSON.stringify({ id: "st-1" }), { status: 201 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ id: "ip-1" }), { status: 200 }));
+    const itemPayment = { paidAt: "2026-12-20", purchaseMovementIds: ["m-1"], installments: [{ installmentId: "i-1", source: { type: "EXTERNAL" as const } }] };
+
+    await api.registerCreditCardItemPayment("st-1", itemPayment, { idempotencyKey: "item-key" });
+    expect(fetch).toHaveBeenNthCalledWith(1, "/api/credit-cards/statements/st-1/item-payments", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "Idempotency-Key": "item-key" },
+      body: JSON.stringify(itemPayment),
+    });
+    await api.payOffInstallmentPurchase("ip-1", { paidAt: "2026-12-20", source: { type: "POCKET", pocketId: "p-1" } }, { idempotencyKey: "off-key" });
+    expect(fetch).toHaveBeenNthCalledWith(2, "/api/credit-cards/installment-purchases/ip-1/payoff", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "Idempotency-Key": "off-key" },
+      body: JSON.stringify({ paidAt: "2026-12-20", source: { type: "POCKET", pocketId: "p-1" } }),
+    });
+  });
+
+  it("generates a distinct Idempotency-Key per call when none is given", async () => {
+    vi.mocked(fetch).mockImplementation(async () => new Response(JSON.stringify({ id: "x" }), { status: 201 }));
+    await api.createInstallmentPurchase("card-1", purchaseInput);
+    await api.createInstallmentPurchase("card-1", purchaseInput);
+    const keys = vi.mocked(fetch).mock.calls.map(([, init]) => (init?.headers as Record<string, string>)["Idempotency-Key"]);
+    expect(keys[0]).toEqual(expect.any(String));
+    expect(keys[0]).not.toEqual(keys[1]);
+  });
+});

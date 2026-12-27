@@ -119,11 +119,38 @@ export type UpdateCreditCardInput = Partial<CreateCreditCardInput> & {
   active?: boolean;
 };
 
+export type InstallmentPaymentSourceType = "CURRENT_MONTH" | "POCKET" | "EXTERNAL";
+
+/** An installment charged on a statement or in-progress cycle (S7). */
+export type CreditCardStatementInstallmentView = {
+  id: string;
+  description: string;
+  number: number;
+  installmentCount: number;
+  amount: number;
+  paid: boolean;
+  paymentSource?: InstallmentPaymentSourceType | null;
+};
+
+/** A single-installment card expense of a statement period; `paid` once an item payment covered it (S9). */
+export type CreditCardStatementPurchaseView = {
+  id: string;
+  description: string | null;
+  amount: number;
+  occurredAt: string;
+  paid: boolean;
+};
+
 export type CreditCardStatementBucketView = {
   periodStart: string;
   periodEnd: string;
   cutoffDate: string;
+  /** Total due: single purchases plus the installments of the cutoff. */
   amount: number;
+  purchasesAmount?: number;
+  installments?: CreditCardStatementInstallmentView[];
+  installmentsAmount?: number;
+  installmentsPaidAmount?: number;
 };
 
 export type CreditCardStatementStatus = "PENDING" | "PARTIAL" | "PAID" | "OVERDUE" | "NO_CHARGES";
@@ -144,6 +171,15 @@ export type CreditCardStoredStatementView = CreditCardStatementBucketView & {
   remainingAmount: number;
   status: CreditCardStatementStatus;
   payments: CreditCardStatementPaymentView[];
+  /** Absent on responses from servers that predate item payments (v1.0). */
+  purchases?: CreditCardStatementPurchaseView[];
+  purchasesPaidAmount?: number;
+};
+
+export type CreditCardDebtView = {
+  totalDebt: number;
+  remainingInstallments: number;
+  paidInFull: boolean;
 };
 
 export type CreditCardStatementSummaryView = {
@@ -153,6 +189,7 @@ export type CreditCardStatementSummaryView = {
   limit: number | null;
   closedStatement: CreditCardStoredStatementView;
   inProgressCycle: CreditCardStatementBucketView;
+  debt?: CreditCardDebtView;
 };
 
 export type CreditCardStatementHistoryView = {
@@ -164,6 +201,60 @@ export type RegisterCreditCardStatementPaymentInput = {
   amount: number;
   paidAt: string;
   notes: string | null;
+};
+
+export type InstallmentPaymentSource =
+  | { type: "CURRENT_MONTH"; subcategoryId: string }
+  | { type: "POCKET"; pocketId: string }
+  | { type: "EXTERNAL" };
+
+export type RegisterCreditCardItemPaymentInput = {
+  paidAt: string;
+  purchaseMovementIds: string[];
+  installments: Array<{ installmentId: string; source: InstallmentPaymentSource }>;
+};
+
+export type InstallmentPurchaseInput = {
+  description: string;
+  totalAmount: number;
+  installmentCount: number;
+  purchaseDate: string;
+  installmentsPaidBefore?: number;
+};
+
+export type InstallmentView = {
+  id: string;
+  number: number;
+  amount: number;
+  cutoffDate: string;
+  paidBeforeTracking: boolean;
+  paidAt: string | null;
+  paymentSource?: InstallmentPaymentSourceType | null;
+};
+
+export type InstallmentPurchaseView = {
+  id: string;
+  creditCardId: string;
+  description: string;
+  totalAmount: number;
+  installmentCount: number;
+  purchaseDate: string;
+  installmentsPaidBefore: number;
+  paidCount: number;
+  remainingCount: number;
+  remainingAmount: number;
+  nextInstallment: { number: number; amount: number; cutoffDate: string } | null;
+  installments: InstallmentView[];
+};
+
+export type InstallmentPurchaseListView = {
+  creditCardId: string;
+  purchases: InstallmentPurchaseView[];
+};
+
+export type PayOffInstallmentPurchaseInput = {
+  paidAt: string;
+  source: InstallmentPaymentSource;
 };
 
 export type CreditCardStatementSummaryListView = {

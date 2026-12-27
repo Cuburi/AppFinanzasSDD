@@ -18,7 +18,7 @@ type PurchaseRecord = {
   installmentCount: number;
   purchaseDate: Date;
   installmentsPaidBefore: number;
-  installments: Array<{ id: string; number: number; amount: DecimalLike; cutoffDate: Date; paidBeforeTracking: boolean; paidAt: Date | null }>;
+  installments: Array<{ id: string; number: number; amount: DecimalLike; cutoffDate: Date; paidBeforeTracking: boolean; paidAt: Date | null; paymentSource: "CURRENT_MONTH" | "POCKET" | "EXTERNAL" | null }>;
 };
 
 type TransactionClient = Prisma.TransactionClient;
@@ -43,6 +43,7 @@ export const mapPurchase = (record: PurchaseRecord): StoredCreditCardInstallment
     cutoffDate: businessDateFromPrisma(installment.cutoffDate),
     paidBeforeTracking: installment.paidBeforeTracking,
     paidAt: installment.paidAt ? businessDateFromPrisma(installment.paidAt) : null,
+    paymentSource: installment.paymentSource,
   })),
 });
 
@@ -54,6 +55,7 @@ type LineRecord = {
   cutoffDate: Date;
   paidBeforeTracking: boolean;
   paidAt: Date | null;
+  paymentSource: "CURRENT_MONTH" | "POCKET" | "EXTERNAL" | null;
   purchase: { description: string; installmentCount: number };
 };
 
@@ -69,6 +71,7 @@ const mapLine = (record: LineRecord): StoredCreditCardInstallmentLine => ({
   amount: toNumber(record.amount),
   cutoffDate: businessDateFromPrisma(record.cutoffDate),
   paid: record.paidBeforeTracking || record.paidAt !== null,
+  paymentSource: record.paymentSource,
 });
 
 const purchaseData = (purchase: NewCreditCardInstallmentPurchase) => ({

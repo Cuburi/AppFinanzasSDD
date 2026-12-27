@@ -50,7 +50,7 @@ export class CreditCardStatementPaymentError extends Error {
 const businessToday = (today?: Date) => todayInBogota(today);
 
 const toInstallmentViews = (lines: StoredCreditCardInstallmentLine[]): CreditCardStatementInstallmentView[] =>
-  lines.map((line) => ({ id: line.id, description: line.description, number: line.number, installmentCount: line.installmentCount, amount: line.amount, paid: line.paid }));
+  lines.map((line) => ({ id: line.id, description: line.description, number: line.number, installmentCount: line.installmentCount, amount: line.amount, paid: line.paid, paymentSource: line.paymentSource ?? null }));
 
 /** v1.0 statements (includesInstallments=false) never show installments (S14). */
 export const toStoredStatementView = (

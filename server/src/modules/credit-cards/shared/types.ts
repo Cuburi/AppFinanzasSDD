@@ -21,6 +21,8 @@ export type CreditCardStatementInstallmentView = {
   installmentCount: number;
   amount: number;
   paid: boolean;
+  /** How it was paid in the app; null when unpaid or paid before tracking. */
+  paymentSource: InstallmentPaymentSourceInput["type"] | null;
 };
 
 /** `amount` is the total (single purchases + installments of the cutoff); v1.0 statements have no installments. */
@@ -135,6 +137,8 @@ export type InstallmentView = {
   cutoffDate: string;
   paidBeforeTracking: boolean;
   paidAt: string | null;
+  /** How it was paid in the app; null when unpaid or paid before tracking. */
+  paymentSource: InstallmentPaymentSourceInput["type"] | null;
 };
 
 export type InstallmentPurchaseView = {

@@ -51,7 +51,7 @@ export const toPurchaseView = (purchase: StoredCreditCardInstallmentPurchase): I
   purchaseDate: purchase.purchaseDate,
   installmentsPaidBefore: purchase.installmentsPaidBefore,
   ...summarizeInstallments(purchase.installments),
-  installments: purchase.installments.map((installment) => ({ ...installment })),
+  installments: purchase.installments.map((installment) => ({ ...installment, paymentSource: installment.paymentSource ?? null })),
 });
 
 const buildPurchase = (card: CreditCard, input: InstallmentPurchaseInput, today: string): NewCreditCardInstallmentPurchase => {

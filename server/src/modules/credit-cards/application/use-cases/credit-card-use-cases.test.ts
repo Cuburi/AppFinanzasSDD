@@ -287,13 +287,23 @@ test("S7: a statement's total is its purchases plus the installments of its own 
     { amount: 450_000, purchasesAmount: 100_000, installmentsAmount: 350_000, installmentsPaidAmount: 300_000, paidAmount: 300_000, remainingAmount: 150_000, status: "PARTIAL" },
   );
   assert.deepEqual(closed.installments, [
-    { id: "i-closed", description: "Televisor", number: 1, installmentCount: 3, amount: 300_000, paid: true },
-    { id: "i-closed-2", description: "Nevera", number: 2, installmentCount: 4, amount: 50_000, paid: false },
+    { id: "i-closed", description: "Televisor", number: 1, installmentCount: 3, amount: 300_000, paid: true, paymentSource: null },
+    { id: "i-closed-2", description: "Nevera", number: 2, installmentCount: 4, amount: 50_000, paid: false, paymentSource: null },
   ]);
   assert.deepEqual(
     { amount: card.inProgressCycle.amount, purchasesAmount: card.inProgressCycle.purchasesAmount, installmentsAmount: card.inProgressCycle.installmentsAmount, ids: card.inProgressCycle.installments.map((i) => i.id) },
     { amount: 240_000, purchasesAmount: 40_000, installmentsAmount: 200_000, ids: ["i-open"] },
   );
+});
+
+test("a paid installment of a statement says how it was paid; unpaid and paid-before ones have no source", async () => {
+  const { repository } = createRepositoryStub([buildCard("card-1")]);
+  const { movementSummary } = createMovementSummaryStub({ "card-1:2026-05-16": 0, "card-1:2026-06-16": 0 });
+  const lines = [{ ...line("i-pocket", "2026-06-15", 100_000, true), paymentSource: "POCKET" as const }, line("i-open", "2026-06-15", 50_000, false, "Nevera", 2, 4)];
+  const useCases = createCreditCardUseCases({ creditCards: repository, movementSummary, statements: createStatementStore().statements, installments: createInstallmentStub(lines).installments });
+
+  const [card] = (await useCases.listCurrentStatementSummaries("owner-1", cycleToday)).cards;
+  assert.deepEqual(card.closedStatement.installments.map((item) => [item.id, item.paymentSource]), [["i-pocket", "POCKET"], ["i-open", null]]);
 });
 
 test("S14: a v1.0 statement (includesInstallments=false) keeps its numbers and never shows installments", async () => {

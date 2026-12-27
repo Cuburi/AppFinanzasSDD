@@ -55,7 +55,7 @@ const storedStatement: CreditCardStoredStatementView = {
   purchases: [{ id: "m-1", description: "Mercado", amount: 100_000, occurredAt: "2026-07-01", paid: false }],
   amount: 400_000,
   purchasesAmount: 100_000,
-  installments: [{ id: "i-1", description: "Televisor", number: 2, installmentCount: 3, amount: 300_000, paid: false }],
+  installments: [{ id: "i-1", description: "Televisor", number: 2, installmentCount: 3, amount: 300_000, paid: false, paymentSource: null }],
   installmentsAmount: 300_000,
   installmentsPaidAmount: 0,
   purchasesPaidAmount: 40_000,
@@ -77,7 +77,7 @@ const purchaseView: InstallmentPurchaseView = {
   remainingCount: 3,
   remainingAmount: 1_000_000,
   nextInstallment: { number: 1, amount: 333_333, cutoffDate: "2027-01-06" },
-  installments: [{ id: "i-1", number: 1, amount: 333_333, cutoffDate: "2027-01-06", paidBeforeTracking: false, paidAt: null }],
+  installments: [{ id: "i-1", number: 1, amount: 333_333, cutoffDate: "2027-01-06", paidBeforeTracking: false, paidAt: null, paymentSource: null }],
 };
 
 const baseService = (overrides: Partial<CreditCardsHttpService> = {}): CreditCardsHttpService => ({

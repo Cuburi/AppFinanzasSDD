@@ -52,7 +52,7 @@ Una compra con tarjeta se puede registrar en **2 a 120 cuotas**, sin intereses: 
 ### Extractos con cuotas
 
 - **Qué entra.** Los extractos que se cierran desde esta versión incluyen las cuotas cuyo corte es el del extracto. Las cuotas se leen en vivo: una compra a cuotas registrada o editada después cae en su extracto, y una compra borrada sale de él. Los extractos anteriores (v1.0) quedan como estaban: mismos montos, sin cuotas.
-- **Totales.** `purchasesAmount` es el monto congelado de las compras a una cuota; `installments` lista las cuotas (compra, número y total de cuotas, monto, si está pagada); `amount` es el total a pagar del mes (compras + cuotas); `paidAmount` suma los pagos de compras y las cuotas pagadas; `remainingAmount` y `status` se calculan sobre el total. Un extracto solo con cuotas no es "Sin consumos". El ciclo en curso muestra lo mismo, con las cuotas de su corte.
+- **Totales.** `purchasesAmount` es el monto congelado de las compras a una cuota; `installments` lista las cuotas (compra, número y total de cuotas, monto, si está pagada y `paymentSource`: `CURRENT_MONTH`, `POCKET`, `EXTERNAL` o `null` si no se pagó en la app); `amount` es el total a pagar del mes (compras + cuotas); `paidAmount` suma los pagos de compras y las cuotas pagadas; `remainingAmount` y `status` se calculan sobre el total. Un extracto solo con cuotas no es "Sin consumos". El ciclo en curso muestra lo mismo, con las cuotas de su corte.
 - **Deuda total y "estoy a paz".** Cada tarjeta trae `debt`: `totalDebt` (saldo pendiente del extracto cerrado + compras a una cuota del ciclo en curso + todas las cuotas sin pagar que no están dentro del extracto cerrado), `remainingInstallments` (cuotas sin pagar de la tarjeta) y `paidInFull`, que es verdadero cuando el extracto cerrado está pagado o no tiene consumos. Se muestran por separado: puedes haber pagado el mes y aun así tener deuda por cuotas futuras. La deuda no incluye saldos pendientes de extractos cerrados anteriores al último.
 
 ### Pagar por ítem
@@ -78,6 +78,12 @@ Un extracto cerrado se paga **marcando los ítems que cubre el pago**: las compr
 ### Saldar una compra
 
 Un botón paga **todo lo que falta** de una compra a cuotas, con una sola fuente (misma elección que una cuota). Con mes o bolsillo se crea **un solo movimiento por el total restante** ("Saldo de compra · Celular · Visa (cuotas 2 a 4)"; si las cuotas pendientes no son seguidas se listan: "cuotas 1, 3"); todas las cuotas pendientes quedan pagadas con ese movimiento. Si no queda nada por pagar se rechaza (409).
+
+## En la app
+
+- **Mes activo.** Al elegir una tarjeta, el formulario de gasto muestra "Cuotas" (1 por defecto). Con 1 se registra el gasto como siempre. Con 2 o más se registra una compra a cuotas en esa tarjeta (descripción obligatoria, fecha de compra = fecha del gasto) en lugar de un gasto: no toca el mes ni el Disponible y el mensaje indica dónde verla y pagarla.
+- **Tarjetas de crédito.** Cada tarjeta muestra "Deuda total" y "A paz y salvo con el extracto" por separado. El extracto cerrado lista aparte sus compras a una cuota y sus cuotas, con totales y su estado (las cuotas pagadas indican la fuente). "Registrar pago" abre casillas con los ítems sin pagar; cada cuota marcada pide su fuente (mes actual + subcategoría, bolsillo o externo), y la fecha del pago no puede ser futura. Un extracto sin `purchases` (servidor anterior) conserva el formulario por monto, limitado al saldo pendiente de compras.
+- **Compras a cuotas.** Por tarjeta activa: registrar (con "cuotas ya pagadas" para compras en curso), progreso ("3 de 12 pagadas"), lo que falta, la próxima cuota con su corte, editar y borrar solo mientras no haya pagos en la app, y "Saldar compra" con la fuente a elegir.
 
 ## Contrato HTTP
 
@@ -106,7 +112,7 @@ Un botón paga **todo lo que falta** de una compra a cuotas, con una sola fuente
 
 ### Compras a cuotas
 
-Cuerpo de crear y editar: `{ "description": "Televisor", "totalAmount": 1000000, "installmentCount": 3, "purchaseDate": "2026-12-20", "installmentsPaidBefore": 0 }` (`installmentsPaidBefore` es opcional, por defecto 0). Cada compra se devuelve con `id`, `creditCardId`, los mismos campos, `paidCount`, `remainingCount`, `remainingAmount`, `nextInstallment` (`{ number, amount, cutoffDate }` o `null`) e `installments` (`id`, `number`, `amount`, `cutoffDate`, `paidBeforeTracking`, `paidAt`).
+Cuerpo de crear y editar: `{ "description": "Televisor", "totalAmount": 1000000, "installmentCount": 3, "purchaseDate": "2026-12-20", "installmentsPaidBefore": 0 }` (`installmentsPaidBefore` es opcional, por defecto 0). Cada compra se devuelve con `id`, `creditCardId`, los mismos campos, `paidCount`, `remainingCount`, `remainingAmount`, `nextInstallment` (`{ number, amount, cutoffDate }` o `null`) e `installments` (`id`, `number`, `amount`, `cutoffDate`, `paidBeforeTracking`, `paidAt`, `paymentSource`).
 
 - `POST /api/credit-cards/:id/installment-purchases` → 201 con la compra. Acepta `Idempotency-Key`. 400 por datos inválidos o tarjeta inactiva; 404 si la tarjeta no existe.
 - `GET /api/credit-cards/:id/installment-purchases` → `{ creditCardId, purchases }`, la más antigua primero. 404 si la tarjeta no existe.

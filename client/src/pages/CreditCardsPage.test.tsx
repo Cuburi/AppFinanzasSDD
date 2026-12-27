@@ -11,6 +11,7 @@ const apiMock = vi.hoisted(() => ({
   getCurrentCreditCardStatements: vi.fn(),
   getCreditCardStatements: vi.fn(),
   registerCreditCardStatementPayment: vi.fn(),
+  getInstallmentPurchases: vi.fn(),
   createCreditCard: vi.fn(),
   updateCreditCard: vi.fn(),
   activateCreditCard: vi.fn(),
@@ -80,6 +81,7 @@ describe("CreditCardsPage", () => {
     apiMock.getCreditCards.mockResolvedValue(cards);
     apiMock.getCurrentCreditCardStatements.mockResolvedValue(statements);
     apiMock.getCreditCardStatements.mockResolvedValue({ creditCardId: "card-1", statements: [pendingStatement] });
+    apiMock.getInstallmentPurchases.mockResolvedValue({ creditCardId: "card-1", purchases: [] });
     apiMock.registerCreditCardStatementPayment.mockResolvedValue({ ...pendingStatement, paidAmount: 410_000, remainingAmount: 0, status: "PAID" });
   });
 
