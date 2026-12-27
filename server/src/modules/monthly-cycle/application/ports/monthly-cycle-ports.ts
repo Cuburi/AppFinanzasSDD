@@ -53,6 +53,8 @@ export type MovementRecord = MonthRecord["movements"][number];
 export interface MovementRepositoryPort {
   findById(movementId: string): Promise<MovementRecord | null>;
   create(args: {
+    /** Lets a caller that needs to reference the movement in the same transaction choose its id. */
+    id?: string;
     type: MonthlyCycleMovementType;
     amount: MonthlyCycleMoney;
     description?: string | null;

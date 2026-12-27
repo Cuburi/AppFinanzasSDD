@@ -7,7 +7,7 @@ import { assertOccurredAtWithinMonth, calculateCashBalance } from "../shared/cas
 import { decimal } from "../shared/money.js";
 import { findMonthSubcategory, lockMutableMonthForMutation } from "../shared/month-queries.js";
 import { DomainError } from "../shared/service-errors.js";
-import type { MovementRecord } from "../application/ports/monthly-cycle-ports.js";
+import type { MonthlyCyclePorts, MovementRecord } from "../application/ports/monthly-cycle-ports.js";
 import { resolveMonthlyCyclePorts, type MonthlyCycleWorkflowDependencies } from "./workflow-dependencies.js";
 
 import { businessDateToPrisma, isBusinessDateInMonth, todayInBogota } from "../../../shared/business-date.js";
@@ -32,39 +32,50 @@ const assertExpenseBelongsToMonth = (
   return movement;
 };
 
+type MonthlyCycleTransactionPorts = Omit<MonthlyCyclePorts, "transactionRunner">;
+
+/**
+ * Records an expense inside a transaction the caller already opened: locks the mutable month, checks the
+ * subcategory, the date and (for cash) the balance. `movementId` lets the caller reference the new expense.
+ */
+export const recordExpenseInTransaction = async (txPorts: MonthlyCycleTransactionPorts, input: RecordExpenseInput, movementId?: string): Promise<void> => {
+  const existingMonth = await lockMutableMonthForMutation(txPorts.months, input.monthId);
+
+  if (input.sourceSubcategoryId && !findMonthSubcategory(existingMonth, input.sourceSubcategoryId)) {
+    throw new DomainError(404, "No se encontró la subcategoría en este mes.");
+  }
+
+  assertExpenseDateWithinMonth(input.occurredAt, existingMonth);
+  const occurredAt = businessDateToPrisma(input.occurredAt);
+
+  if (input.paymentMethod === PaymentMethod.CASH && calculateCashBalance(existingMonth.movements) < input.amount) {
+    throw new DomainError(409, "Efectivo insuficiente para este gasto.");
+  }
+
+  if (input.creditCardId) {
+    await txPorts.creditCards.ensureCreditCardIsActive(SINGLE_USER_OWNER_ID, input.creditCardId);
+  }
+
+  await txPorts.movements.create({
+    ...(movementId ? { id: movementId } : {}),
+    type: MovementType.EXPENSE,
+    amount: decimal(input.amount),
+    description: input.description,
+    occurredAt,
+    paymentMethod: input.paymentMethod,
+    monthId: input.monthId,
+    sourceSubcategoryId: input.sourceSubcategoryId,
+    creditCardId: input.creditCardId ?? null,
+  });
+};
+
 export const createMovementService = (dependencies: MonthlyCycleWorkflowDependencies) => {
   const ports = resolveMonthlyCyclePorts(dependencies);
 
   return {
     async recordExpense(input: RecordExpenseInput): Promise<MonthView> {
       const month = await ports.transactionRunner.run(async (txPorts) => {
-        const existingMonth = await lockMutableMonthForMutation(txPorts.months, input.monthId);
-
-        if (input.sourceSubcategoryId && !findMonthSubcategory(existingMonth, input.sourceSubcategoryId)) {
-          throw new DomainError(404, "No se encontró la subcategoría en este mes.");
-        }
-
-        assertExpenseDateWithinMonth(input.occurredAt, existingMonth);
-        const occurredAt = businessDateToPrisma(input.occurredAt);
-
-        if (input.paymentMethod === PaymentMethod.CASH && calculateCashBalance(existingMonth.movements) < input.amount) {
-          throw new DomainError(409, "Efectivo insuficiente para este gasto.");
-        }
-
-        if (input.creditCardId) {
-          await txPorts.creditCards.ensureCreditCardIsActive(SINGLE_USER_OWNER_ID, input.creditCardId);
-        }
-
-        await txPorts.movements.create({
-          type: MovementType.EXPENSE,
-          amount: decimal(input.amount),
-          description: input.description,
-          occurredAt,
-          paymentMethod: input.paymentMethod,
-          monthId: input.monthId,
-          sourceSubcategoryId: input.sourceSubcategoryId,
-          creditCardId: input.creditCardId ?? null,
-        });
+        await recordExpenseInTransaction(txPorts, input);
 
         return txPorts.months.findById(input.monthId);
       });

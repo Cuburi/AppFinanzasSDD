@@ -201,6 +201,7 @@ export const createMonthlyCyclePrismaAdapters = (db: MonthlyCycleDb): MonthlyCyc
       return db.movement.findUnique({ where: { id: movementId } });
     },
     async create(args: {
+      id?: string;
       type: MovementType;
       amount: MonthlyCycleMoney;
       description?: string | null;
@@ -410,7 +411,7 @@ export const createMonthlyCyclePrismaAdapters = (db: MonthlyCycleDb): MonthlyCyc
   },
 });
 
-type PrismaClientLike = {
+export type PrismaClientLike = {
   $transaction<T>(work: (tx: MonthlyCycleDb) => Promise<T>, options?: unknown): Promise<T>;
 };
 
@@ -423,7 +424,7 @@ type SerializableTransactionEvent = Readonly<{
   classification: SerializableConflictClassification;
   outcome: "retrying" | "recovered" | "exhausted";
 }>;
-type SerializableTransactionEventObserver = (event: SerializableTransactionEvent) => void;
+export type SerializableTransactionEventObserver = (event: SerializableTransactionEvent) => void;
 
 const classifySerializableConflict = (error: unknown): SerializableConflictClassification | null => {
   if (typeof error !== "object" || error === null || !("code" in error)) return null;
@@ -441,6 +442,45 @@ const observeSerializableTransactionEvent = (observer: SerializableTransactionEv
   }
 };
 
+/** Runs `work` in a serializable transaction, retrying serialization conflicts a bounded number of times. */
+export const runSerializableTransaction = async <T>(
+  db: PrismaClientLike,
+  work: (tx: MonthlyCycleDb) => Promise<T>,
+  eventObserver: SerializableTransactionEventObserver = console.warn,
+): Promise<T> => {
+  let lastRetryClassification: SerializableConflictClassification | null = null;
+
+  for (let attempt = 1; attempt <= MAX_SERIALIZABLE_ATTEMPTS; attempt += 1) {
+    try {
+      const result = await db.$transaction(work, SERIALIZABLE_TRANSACTION_OPTIONS);
+      if (lastRetryClassification) {
+        observeSerializableTransactionEvent(
+          eventObserver,
+          Object.freeze({ attempt, maxAttempts: MAX_SERIALIZABLE_ATTEMPTS, classification: lastRetryClassification, outcome: "recovered" }),
+        );
+      }
+      return result;
+    } catch (error) {
+      const classification = classifySerializableConflict(error);
+      if (!classification) throw error;
+      if (attempt === MAX_SERIALIZABLE_ATTEMPTS) {
+        observeSerializableTransactionEvent(
+          eventObserver,
+          Object.freeze({ attempt, maxAttempts: MAX_SERIALIZABLE_ATTEMPTS, classification, outcome: "exhausted" }),
+        );
+        throw new SemanticError("CONCURRENT_MODIFICATION", 409, "Una modificación simultánea impidió este movimiento del bolsillo.");
+      }
+      lastRetryClassification = classification;
+      observeSerializableTransactionEvent(
+        eventObserver,
+        Object.freeze({ attempt, maxAttempts: MAX_SERIALIZABLE_ATTEMPTS, classification, outcome: "retrying" }),
+      );
+    }
+  }
+
+  throw new Error("Unreachable serializable transaction retry exhaustion.");
+};
+
 export const createMonthlyCyclePrismaTransactionRunner = (
   db: PrismaClientLike,
   eventObserver: SerializableTransactionEventObserver = console.warn,
@@ -448,37 +488,7 @@ export const createMonthlyCyclePrismaTransactionRunner = (
   run(work) {
     return db.$transaction((tx) => work(createMonthlyCyclePrismaAdapters(tx)));
   },
-  async runSerializable(work) {
-    let lastRetryClassification: SerializableConflictClassification | null = null;
-
-    for (let attempt = 1; attempt <= MAX_SERIALIZABLE_ATTEMPTS; attempt += 1) {
-      try {
-        const result = await db.$transaction((tx) => work(createMonthlyCyclePrismaAdapters(tx)), SERIALIZABLE_TRANSACTION_OPTIONS);
-        if (lastRetryClassification) {
-          observeSerializableTransactionEvent(
-            eventObserver,
-            Object.freeze({ attempt, maxAttempts: MAX_SERIALIZABLE_ATTEMPTS, classification: lastRetryClassification, outcome: "recovered" }),
-          );
-        }
-        return result;
-      } catch (error) {
-        const classification = classifySerializableConflict(error);
-        if (!classification) throw error;
-        if (attempt === MAX_SERIALIZABLE_ATTEMPTS) {
-          observeSerializableTransactionEvent(
-            eventObserver,
-            Object.freeze({ attempt, maxAttempts: MAX_SERIALIZABLE_ATTEMPTS, classification, outcome: "exhausted" }),
-          );
-          throw new SemanticError("CONCURRENT_MODIFICATION", 409, "Una modificación simultánea impidió este movimiento del bolsillo.");
-        }
-        lastRetryClassification = classification;
-        observeSerializableTransactionEvent(
-          eventObserver,
-          Object.freeze({ attempt, maxAttempts: MAX_SERIALIZABLE_ATTEMPTS, classification, outcome: "retrying" }),
-        );
-      }
-    }
-
-    throw new Error("Unreachable serializable transaction retry exhaustion.");
+  runSerializable(work) {
+    return runSerializableTransaction(db, (tx) => work(createMonthlyCyclePrismaAdapters(tx)), eventObserver);
   },
 });
