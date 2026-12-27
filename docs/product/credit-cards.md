@@ -37,6 +37,20 @@ En un extracto cerrado se puede **registrar un pago** con monto, fecha y una not
 
 El historial de cada tarjeta lista sus extractos guardados, del más reciente al más antiguo, con sus pagos.
 
+## Compras a cuotas
+
+Una compra con tarjeta se puede registrar en **2 a 120 cuotas**, sin intereses: solo capital. Una compra a una sola cuota sigue siendo un gasto normal que se descuenta completo del mes de compra (ver "Gastos con tarjeta y disponible"); el modelo de cuotas es solo para 2 o más.
+
+- **Registrar no toca el mes.** La compra a cuotas no es un movimiento y no cambia el Disponible; las cuotas se cobran en los extractos y el pago de cada una llega en una tarea posterior.
+- **Reparto.** Cuotas iguales al peso (total ÷ cuotas, hacia abajo); la última absorbe la diferencia: $1.000.000 en 3 cuotas = $333.333 + $333.333 + $333.334.
+- **Corte de cada cuota.** La cuota 1 cae en el primer corte que incluye la compra (compra el 20 de diciembre con corte el 6 → corte del 6 de enero); la cuota 2 en el corte siguiente, y así. El día de corte se ajusta al último día de meses cortos.
+- **Compras en curso.** Se puede indicar cuántas cuotas ya se pagaron antes de usar la app (de 0 a cuotas − 1). Esas cuotas cuentan como pagadas, sin efecto en ningún mes ni saldo.
+- **Progreso.** Cada compra muestra cuotas pagadas, restantes, el monto que falta por pagar y la próxima cuota.
+- **Validaciones.** Descripción obligatoria (máximo 120 caracteres); total mayor que cero con máximo dos decimales y al menos un peso por cuota; fecha de compra no futura (día de Colombia); la tarjeta debe estar activa.
+- **Corregir.** Se puede editar (reemplazo completo de los datos, con las cuotas recalculadas) o borrar mientras ninguna cuota se haya pagado en la app. Las cuotas marcadas como pagadas antes de usar la app no bloquean. Con pagos en la app la compra queda bloqueada (409).
+
+Todavía no incluido: los extractos con cuotas, el pago de cuotas con su fuente y el saldo total de la deuda llegan en tareas posteriores.
+
 ## Contrato HTTP
 
 - `GET /api/credit-cards/statements/current` → por tarjeta activa, `closedStatement` (con `id`, `paidAmount`, `remainingAmount`, `status` y `payments`) e `inProgressCycle`. La primera consulta tras un corte guarda el extracto.
@@ -44,3 +58,12 @@ El historial de cada tarjeta lista sus extractos guardados, del más reciente al
 - `GET /api/credit-cards/:id/statements` → `{ creditCardId, statements }`, del más reciente al más antiguo.
 
 `status` toma los valores `PENDING`, `PARTIAL`, `PAID`, `OVERDUE` y `NO_CHARGES`.
+
+### Compras a cuotas
+
+Cuerpo de crear y editar: `{ "description": "Televisor", "totalAmount": 1000000, "installmentCount": 3, "purchaseDate": "2026-12-20", "installmentsPaidBefore": 0 }` (`installmentsPaidBefore` es opcional, por defecto 0). Cada compra se devuelve con `id`, `creditCardId`, los mismos campos, `paidCount`, `remainingCount`, `remainingAmount`, `nextInstallment` (`{ number, amount, cutoffDate }` o `null`) e `installments` (`id`, `number`, `amount`, `cutoffDate`, `paidBeforeTracking`, `paidAt`).
+
+- `POST /api/credit-cards/:id/installment-purchases` → 201 con la compra. Acepta `Idempotency-Key`. 400 por datos inválidos o tarjeta inactiva; 404 si la tarjeta no existe.
+- `GET /api/credit-cards/:id/installment-purchases` → `{ creditCardId, purchases }`, la más antigua primero. 404 si la tarjeta no existe.
+- `PATCH /api/credit-cards/installment-purchases/:purchaseId` → 200 con la compra actualizada. 400, 404 ("No se encontró la compra a cuotas.") o 409 ("La compra ya tiene cuotas pagadas en la app; no se puede editar ni borrar.").
+- `DELETE /api/credit-cards/installment-purchases/:purchaseId` → 204. 404 o 409 como en `PATCH`.

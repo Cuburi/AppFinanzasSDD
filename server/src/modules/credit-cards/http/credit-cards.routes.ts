@@ -1,6 +1,7 @@
 import { type Response, Router } from "express";
 
 import { runIdempotentCreate, type IdempotencyStore } from "../../../lib/idempotency.js";
+import { InstallmentPurchaseLockedError, InstallmentPurchaseNotFoundError } from "../application/use-cases/credit-card-installment-use-cases.js";
 import { CreditCardNotFoundError, CreditCardStatementNotFoundError, CreditCardStatementPaymentError } from "../application/use-cases/credit-card-use-cases.js";
 import { CreditCardValidationError } from "../domain/credit-card.js";
 import type {
@@ -11,10 +12,19 @@ import type {
   CreditCardStatementSummaryListView,
   CreditCardStoredStatementView,
   CreditCardView,
+  InstallmentPurchaseInput,
+  InstallmentPurchaseListView,
+  InstallmentPurchaseView,
   RegisterStatementPaymentInput,
   UpdateCreditCardInput,
 } from "../shared/types.js";
-import { parseCreateCreditCardInput, parseCreditCardListFilter, parseRegisterStatementPaymentInput, parseUpdateCreditCardInput } from "./credit-cards.schemas.js";
+import {
+  parseCreateCreditCardInput,
+  parseCreditCardListFilter,
+  parseInstallmentPurchaseInput,
+  parseRegisterStatementPaymentInput,
+  parseUpdateCreditCardInput,
+} from "./credit-cards.schemas.js";
 
 export type CreditCardsHttpService = {
   listCreditCards: (ownerId: string, filter: CreditCardListFilter) => Promise<CreditCardListView>;
@@ -26,6 +36,10 @@ export type CreditCardsHttpService = {
   inactivateCreditCard: (ownerId: string, id: string) => Promise<CreditCardView>;
   listCardStatements: (ownerId: string, creditCardId: string) => Promise<CreditCardStatementHistoryView>;
   registerStatementPayment: (ownerId: string, statementId: string, input: RegisterStatementPaymentInput) => Promise<CreditCardStoredStatementView>;
+  registerInstallmentPurchase: (ownerId: string, creditCardId: string, input: InstallmentPurchaseInput) => Promise<InstallmentPurchaseView>;
+  listInstallmentPurchases: (ownerId: string, creditCardId: string) => Promise<InstallmentPurchaseListView>;
+  updateInstallmentPurchase: (ownerId: string, purchaseId: string, input: InstallmentPurchaseInput) => Promise<InstallmentPurchaseView>;
+  deleteInstallmentPurchase: (ownerId: string, purchaseId: string) => Promise<void>;
 };
 
 export type CreditCardOwnerProvider = () => string;
@@ -33,15 +47,19 @@ export type CreditCardOwnerProvider = () => string;
 const readMessage = (error: unknown) => (error instanceof Error ? error.message : "Error inesperado.");
 
 const statusForError = (error: unknown) => {
-  if (error instanceof CreditCardNotFoundError || error instanceof CreditCardStatementNotFoundError) return 404;
-  if (error instanceof CreditCardStatementPaymentError) return 409;
+  if (error instanceof CreditCardNotFoundError || error instanceof CreditCardStatementNotFoundError || error instanceof InstallmentPurchaseNotFoundError) return 404;
+  if (error instanceof CreditCardStatementPaymentError || error instanceof InstallmentPurchaseLockedError) return 409;
   if (error instanceof CreditCardValidationError) return error.statusCode;
   return 400;
 };
 
 const handleError = (response: Response, error: unknown) => {
-  if (error instanceof CreditCardNotFoundError) {
+  if (error instanceof CreditCardNotFoundError || error instanceof InstallmentPurchaseNotFoundError) {
     response.status(404).json({ message: error.message });
+    return;
+  }
+  if (error instanceof InstallmentPurchaseLockedError) {
+    response.status(409).json({ message: error.message });
     return;
   }
   if (error instanceof CreditCardValidationError) {
@@ -109,6 +127,63 @@ export const createCreditCardsRouter = ({
       response.status(result.statusCode).json(result.body);
     } catch {
       response.status(500).json({ message: "No se pudo registrar el pago. Intentá de nuevo." });
+    }
+  });
+
+  // Same idempotency contract as statement payments: only definitive answers are stored for the key.
+  router.post("/credit-cards/:id/installment-purchases", async (request, response) => {
+    let input: InstallmentPurchaseInput;
+    try {
+      input = parseInstallmentPurchaseInput(request.body);
+    } catch (error) {
+      response.status(400).json({ message: readMessage(error) });
+      return;
+    }
+
+    try {
+      const result = await runIdempotentCreate({
+        request,
+        scope: "POST /api/credit-cards/:id/installment-purchases",
+        store: idempotencyStore,
+        execute: async () => {
+          try {
+            return { statusCode: 201, body: await service.registerInstallmentPurchase(ownerProvider(), request.params.id, input) };
+          } catch (error) {
+            if (error instanceof CreditCardNotFoundError || error instanceof CreditCardValidationError) {
+              return { statusCode: statusForError(error), body: { message: error.message } };
+            }
+            throw error;
+          }
+        },
+      });
+      response.status(result.statusCode).json(result.body);
+    } catch {
+      response.status(500).json({ message: "No se pudo registrar la compra a cuotas. Intentá de nuevo." });
+    }
+  });
+
+  router.get("/credit-cards/:id/installment-purchases", async (request, response) => {
+    try {
+      response.json(await service.listInstallmentPurchases(ownerProvider(), request.params.id));
+    } catch (error) {
+      handleError(response, error);
+    }
+  });
+
+  router.patch("/credit-cards/installment-purchases/:purchaseId", async (request, response) => {
+    try {
+      response.json(await service.updateInstallmentPurchase(ownerProvider(), request.params.purchaseId, parseInstallmentPurchaseInput(request.body)));
+    } catch (error) {
+      handleError(response, error);
+    }
+  });
+
+  router.delete("/credit-cards/installment-purchases/:purchaseId", async (request, response) => {
+    try {
+      await service.deleteInstallmentPurchase(ownerProvider(), request.params.purchaseId);
+      response.status(204).end();
+    } catch (error) {
+      handleError(response, error);
     }
   });
 

@@ -1,5 +1,5 @@
 import { parseBusinessDate } from "../../../shared/business-date.js";
-import type { CreateCreditCardInput, CreditCardListFilter, RegisterStatementPaymentInput, UpdateCreditCardInput } from "../shared/types.js";
+import type { CreateCreditCardInput, CreditCardListFilter, InstallmentPurchaseInput, RegisterStatementPaymentInput, UpdateCreditCardInput } from "../shared/types.js";
 
 const toNumber = (value: unknown): number => {
   if (typeof value === "number") return value;
@@ -71,13 +71,15 @@ const PAYMENT_AMOUNT_MESSAGE = "El monto del pago debe ser mayor que cero y tene
 const MAX_PAYMENT_NOTE_LENGTH = 200;
 
 /** Strict cents: no rounding or coercion of malformed amounts. */
-const readPaymentAmount = (value: unknown): number => {
+const readStrictAmount = (value: unknown, message: string): number => {
   const amount = typeof value === "number" ? value : typeof value === "string" && value.trim() !== "" ? Number(value) : Number.NaN;
   if (!Number.isFinite(amount) || amount <= 0 || amount > 9_999_999_999.99 || !/^\d+(?:\.\d{1,2})?$/.test(String(amount))) {
-    throw new Error(PAYMENT_AMOUNT_MESSAGE);
+    throw new Error(message);
   }
   return amount;
 };
+
+const readPaymentAmount = (value: unknown): number => readStrictAmount(value, PAYMENT_AMOUNT_MESSAGE);
 
 const readPaymentNotes = (value: unknown): string | null => {
   if (value === undefined || value === null) return null;
@@ -94,5 +96,27 @@ export const parseRegisterStatementPaymentInput = (payload: unknown): RegisterSt
     amount: readPaymentAmount(raw.amount),
     paidAt: parseBusinessDate(raw.paidAt, "La fecha del pago"),
     notes: readPaymentNotes(raw.notes),
+  };
+};
+
+const PURCHASE_TOTAL_MESSAGE = "El total de la compra debe ser mayor que cero y tener máximo dos decimales.";
+
+const readWholeNumber = (value: unknown, message: string): number => {
+  const number = typeof value === "number" ? value : typeof value === "string" && value.trim() !== "" ? Number(value) : Number.NaN;
+  if (!Number.isInteger(number)) throw new Error(message);
+  return number;
+};
+
+/** Full description of an installment purchase; the business rules (ranges, dates) live in the use case. */
+export const parseInstallmentPurchaseInput = (payload: unknown): InstallmentPurchaseInput => {
+  if (!payload || typeof payload !== "object") throw new Error("Se requieren los datos de la compra a cuotas.");
+  const raw = payload as { description?: unknown; totalAmount?: unknown; installmentCount?: unknown; purchaseDate?: unknown; installmentsPaidBefore?: unknown };
+  return {
+    description: readText(raw.description, "Descripción de la compra"),
+    totalAmount: readStrictAmount(raw.totalAmount, PURCHASE_TOTAL_MESSAGE),
+    installmentCount: readWholeNumber(raw.installmentCount, "Las cuotas deben ser un número entero."),
+    purchaseDate: parseBusinessDate(raw.purchaseDate, "La fecha de compra"),
+    installmentsPaidBefore:
+      raw.installmentsPaidBefore === undefined || raw.installmentsPaidBefore === null ? 0 : readWholeNumber(raw.installmentsPaidBefore, "Las cuotas ya pagadas deben ser un número entero."),
   };
 };

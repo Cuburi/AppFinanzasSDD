@@ -74,3 +74,40 @@ export type CreateCreditCardInput = {
 };
 
 export type UpdateCreditCardInput = Partial<CreateCreditCardInput & { active: boolean }>;
+
+export type InstallmentView = {
+  id: string;
+  number: number;
+  amount: number;
+  cutoffDate: string;
+  paidBeforeTracking: boolean;
+  paidAt: string | null;
+};
+
+export type InstallmentPurchaseView = {
+  id: string;
+  creditCardId: string;
+  description: string;
+  totalAmount: number;
+  installmentCount: number;
+  purchaseDate: string;
+  installmentsPaidBefore: number;
+  paidCount: number;
+  remainingCount: number;
+  remainingAmount: number;
+  nextInstallment: { number: number; amount: number; cutoffDate: string } | null;
+  installments: InstallmentView[];
+};
+
+export type InstallmentPurchaseListView = {
+  creditCardId: string;
+  purchases: InstallmentPurchaseView[];
+};
+
+export type InstallmentPurchaseInput = {
+  description: string;
+  totalAmount: number;
+  installmentCount: number;
+  purchaseDate: string;
+  installmentsPaidBefore: number;
+};
