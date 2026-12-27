@@ -58,7 +58,7 @@ const assertValidPlan = (input: InstallmentPlanInput) => {
 export const planInstallments = (input: InstallmentPlanInput): PlannedInstallment[] => {
   assertValidPlan(input);
   const totalCents = toCents(input.totalAmount);
-  const regularCents = Math.floor(totalCents / 100 / input.installmentCount) * 100;
+  const regularCents = Math.floor(totalCents / (100 * input.installmentCount)) * 100;
   const lastCents = totalCents - regularCents * (input.installmentCount - 1);
   const cutoffs = cutoffDatesFrom(input.purchaseDate, input.closingDay, input.installmentCount);
 

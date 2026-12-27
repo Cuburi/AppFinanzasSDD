@@ -65,5 +65,5 @@ Cuerpo de crear y editar: `{ "description": "Televisor", "totalAmount": 1000000,
 
 - `POST /api/credit-cards/:id/installment-purchases` → 201 con la compra. Acepta `Idempotency-Key`. 400 por datos inválidos o tarjeta inactiva; 404 si la tarjeta no existe.
 - `GET /api/credit-cards/:id/installment-purchases` → `{ creditCardId, purchases }`, la más antigua primero. 404 si la tarjeta no existe.
-- `PATCH /api/credit-cards/installment-purchases/:purchaseId` → 200 con la compra actualizada. 400, 404 ("No se encontró la compra a cuotas.") o 409 ("La compra ya tiene cuotas pagadas en la app; no se puede editar ni borrar.").
+- `PATCH /api/credit-cards/installment-purchases/:purchaseId` → 200 con la compra actualizada. 400 por datos inválidos o tarjeta inactiva, 404 ("No se encontró la compra a cuotas.") o 409 ("La compra ya tiene cuotas pagadas en la app; no se puede editar ni borrar.").
 - `DELETE /api/credit-cards/installment-purchases/:purchaseId` → 204. 404 o 409 como en `PATCH`.

@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 
 import { CreditCardValidationError } from "./credit-card.js";
 import { hasInAppInstallmentPayments, planInstallments, summarizeInstallments, type InstallmentPlanInput } from "./installment-plan.js";
+import { cutoffDatesFrom } from "./statement-cycle.js";
 
 const baseInput: InstallmentPlanInput = {
   totalAmount: 1_200_000,
@@ -111,4 +112,25 @@ test("a fully paid purchase has no next installment and owes nothing", () => {
   const summary = summarizeInstallments([{ number: 1, amount: 50, cutoffDate: "2027-02-06", paidAt: null, paidBeforeTracking: true }]);
 
   assert.deepEqual(summary, { paidCount: 1, remainingCount: 0, remainingAmount: 0, nextInstallment: null });
+});
+
+test("S11: a purchase on the cutoff day is charged on that cutoff, the next day on the following one", () => {
+  assert.deepEqual(cutoffDatesFrom("2027-02-06", 6, 2), ["2027-02-06", "2027-03-06"]);
+  assert.deepEqual(cutoffDatesFrom("2027-02-07", 6, 2), ["2027-03-06", "2027-04-06"]);
+  assert.deepEqual(cutoffDatesFrom("2027-02-28", 31, 3), ["2027-02-28", "2027-03-31", "2027-04-30"]);
+});
+
+test("S10: cents go to the last installment and the sum always equals the total", () => {
+  const base = { installmentsPaidBefore: 0, today: "2027-03-01", closingDay: 6, purchaseDate: "2027-01-10" };
+  assert.deepEqual(
+    planInstallments({ ...base, totalAmount: 100.99, installmentCount: 3 }).map((installment) => installment.amount),
+    [33, 33, 34.99],
+  );
+  for (let count = 2; count <= 120; count++) {
+    const plan = planInstallments({ ...base, totalAmount: 1_234_567.89, installmentCount: count });
+    assert.equal(
+      plan.reduce((sum, installment) => sum + Math.round(installment.amount * 100), 0),
+      123_456_789,
+    );
+  }
 });
