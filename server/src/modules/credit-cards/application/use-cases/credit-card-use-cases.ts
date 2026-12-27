@@ -183,11 +183,16 @@ export const createCreditCardUseCases = ({
   /** Records that the bank statement was (partly) paid. It is not a movement: availability already counted the card expenses. */
   async registerStatementPayment(ownerId: string, statementId: string, input: RegisterStatementPaymentInput, todayInstant?: Date) {
     const todayDay = businessToday(todayInstant);
+    const before = await statements.findByIdForOwner(ownerId, statementId);
+    if (!before) throw new CreditCardStatementNotFoundError();
+    // Without installments the cap means what it meant in v1.0, so the v1.0 message stays.
+    const hasInstallments = before.includesInstallments && (await installments.listInstallmentsByCutoffs(before.creditCardId, [before.cutoffDate])).length > 0;
+    const overpaymentMessage = hasInstallments ? "El pago supera el saldo pendiente de compras del extracto." : "El pago supera el saldo pendiente del extracto.";
     const updated = await statements.addPayment(ownerId, statementId, { amount: input.amount, paidAt: input.paidAt, notes: input.notes }, (current) => {
       // v1.0 amount payments only cover the single purchases; installments are paid per item.
       if (toCents(current.amount) === 0) throw new CreditCardStatementPaymentError("Este extracto no tiene consumos para pagar.");
       const { purchasesRemainingAmount } = summarizeStatement({ purchasesAmount: current.amount, dueDate: current.dueDate, today: todayDay, payments: current.payments, installments: [] });
-      if (toCents(input.amount) > toCents(purchasesRemainingAmount)) throw new CreditCardStatementPaymentError("El pago supera el saldo pendiente de compras del extracto.");
+      if (toCents(input.amount) > toCents(purchasesRemainingAmount)) throw new CreditCardStatementPaymentError(overpaymentMessage);
     });
     if (!updated) throw new CreditCardStatementNotFoundError();
     const lines = updated.includesInstallments ? await installments.listInstallmentsByCutoffs(updated.creditCardId, [updated.cutoffDate]) : [];

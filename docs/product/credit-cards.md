@@ -21,7 +21,7 @@ Las fechas son días de calendario en hora de Colombia.
 
 ## Pagos del extracto
 
-En un extracto cerrado se puede **registrar un pago** con monto, fecha y una nota opcional. Se permiten varios pagos parciales hasta saldar el extracto. El pago de un extracto cubre solo sus **compras** (los consumos a una cuota): un pago mayor que el saldo pendiente de compras se rechaza ("El pago supera el saldo pendiente de compras del extracto."), igual que un pago a un extracto sin compras ("Este extracto no tiene consumos para pagar."). Las cuotas del extracto no se pagan con este monto; se pagan por ítem en una tarea posterior.
+En un extracto cerrado se puede **registrar un pago** con monto, fecha y una nota opcional. Se permiten varios pagos parciales hasta saldar el extracto. El pago de un extracto cubre solo sus **compras** (los consumos a una cuota): un pago mayor que el saldo pendiente de compras se rechaza ("El pago supera el saldo pendiente de compras del extracto." cuando el extracto tiene cuotas; "El pago supera el saldo pendiente del extracto.", como en v1.0, cuando no las tiene), igual que un pago a un extracto sin compras ("Este extracto no tiene consumos para pagar."). Las cuotas del extracto no se pagan con este monto; se pagan por ítem en una tarea posterior.
 
 **Pagar el extracto no cambia el Disponible del mes.** El gasto ya se descontó al comprar; el pago solo registra que se saldó la deuda con el banco. Si el pago sale de un bolsillo, se registra aparte como retiro del bolsillo.
 

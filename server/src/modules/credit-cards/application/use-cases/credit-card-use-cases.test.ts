@@ -230,7 +230,7 @@ test("statement payments allow partial payments, reject overpayment and charge-f
 
   await assert.rejects(() => useCases.registerStatementPayment("owner-1", charged.id, { amount: 60_000.01, paidAt: "2026-07-06", notes: null }, today), {
     name: "CreditCardStatementPaymentError",
-    message: "El pago supera el saldo pendiente de compras del extracto.",
+    message: "El pago supera el saldo pendiente del extracto.",
   });
   assert.equal(rows.find((row) => row.id === charged.id)!.payments.length, 1);
 
