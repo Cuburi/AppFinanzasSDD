@@ -21,7 +21,7 @@ Las fechas son días de calendario en hora de Colombia.
 
 ## Pagos del extracto
 
-En un extracto cerrado se puede **registrar un pago** con monto, fecha y una nota opcional. Se permiten varios pagos parciales hasta saldar el extracto. Un pago mayor que el saldo pendiente se rechaza, igual que un pago a un extracto sin consumos.
+En un extracto cerrado se puede **registrar un pago** con monto, fecha y una nota opcional. Se permiten varios pagos parciales hasta saldar el extracto. El pago de un extracto cubre solo sus **compras** (los consumos a una cuota): un pago mayor que el saldo pendiente de compras se rechaza ("El pago supera el saldo pendiente de compras del extracto."), igual que un pago a un extracto sin compras ("Este extracto no tiene consumos para pagar."). Las cuotas del extracto no se pagan con este monto; se pagan por ítem en una tarea posterior.
 
 **Pagar el extracto no cambia el Disponible del mes.** El gasto ya se descontó al comprar; el pago solo registra que se saldó la deuda con el banco. Si el pago sale de un bolsillo, se registra aparte como retiro del bolsillo.
 
@@ -49,12 +49,18 @@ Una compra con tarjeta se puede registrar en **2 a 120 cuotas**, sin intereses: 
 - **Validaciones.** Descripción obligatoria (máximo 120 caracteres); total mayor que cero con máximo dos decimales y al menos un peso por cuota; fecha de compra no futura (día de Colombia); la tarjeta debe estar activa.
 - **Corregir.** Se puede editar (reemplazo completo de los datos, con las cuotas recalculadas) o borrar mientras ninguna cuota se haya pagado en la app. Las cuotas marcadas como pagadas antes de usar la app no bloquean. Con pagos en la app la compra queda bloqueada (409).
 
-Todavía no incluido: los extractos con cuotas, el pago de cuotas con su fuente y el saldo total de la deuda llegan en tareas posteriores.
+### Extractos con cuotas
+
+- **Qué entra.** Los extractos que se cierran desde esta versión incluyen las cuotas cuyo corte es el del extracto. Las cuotas se leen en vivo: una compra a cuotas registrada o editada después cae en su extracto, y una compra borrada sale de él. Los extractos anteriores (v1.0) quedan como estaban: mismos montos, sin cuotas.
+- **Totales.** `purchasesAmount` es el monto congelado de las compras a una cuota; `installments` lista las cuotas (compra, número y total de cuotas, monto, si está pagada); `amount` es el total a pagar del mes (compras + cuotas); `paidAmount` suma los pagos de compras y las cuotas pagadas; `remainingAmount` y `status` se calculan sobre el total. Un extracto solo con cuotas no es "Sin consumos". El ciclo en curso muestra lo mismo, con las cuotas de su corte.
+- **Deuda total y "estoy a paz".** Cada tarjeta trae `debt`: `totalDebt` (saldo pendiente del extracto cerrado + compras a una cuota del ciclo en curso + todas las cuotas sin pagar que no están dentro del extracto cerrado), `remainingInstallments` (cuotas sin pagar de la tarjeta) y `paidInFull`, que es verdadero cuando el extracto cerrado está pagado o no tiene consumos. Se muestran por separado: puedes haber pagado el mes y aun así tener deuda por cuotas futuras. La deuda no incluye saldos pendientes de extractos cerrados anteriores al último.
+
+Todavía no incluido: el pago de cuotas con su fuente llega en una tarea posterior.
 
 ## Contrato HTTP
 
-- `GET /api/credit-cards/statements/current` → por tarjeta activa, `closedStatement` (con `id`, `paidAmount`, `remainingAmount`, `status` y `payments`) e `inProgressCycle`. La primera consulta tras un corte guarda el extracto.
-- `POST /api/credit-cards/statements/:id/payments` con `{ "amount": 40000, "paidAt": "2026-07-20", "notes": "Abono" }` → 201 con el extracto actualizado. Acepta `Idempotency-Key`: un reintento con la misma clave se guarda una sola vez. 400 por monto (mayor que cero, máximo dos decimales), fecha o nota (máximo 200 caracteres) inválidos; 404 si el extracto no existe; 409 si el pago supera el saldo pendiente o el extracto no tiene consumos.
+- `GET /api/credit-cards/statements/current` → por tarjeta activa, `closedStatement` (con `id`, `amount` total, `purchasesAmount`, `purchasesPaidAmount`, `installments`, `installmentsAmount`, `installmentsPaidAmount`, `paidAmount`, `remainingAmount`, `status` y `payments`), `inProgressCycle` (mismos campos de monto y cuotas) y `debt` (`totalDebt`, `remainingInstallments`, `paidInFull`). La primera consulta tras un corte guarda el extracto.
+- `POST /api/credit-cards/statements/:id/payments` con `{ "amount": 40000, "paidAt": "2026-07-20", "notes": "Abono" }` → 201 con el extracto actualizado. Acepta `Idempotency-Key`: un reintento con la misma clave se guarda una sola vez. 400 por monto (mayor que cero, máximo dos decimales), fecha o nota (máximo 200 caracteres) inválidos; 404 si el extracto no existe; 409 si el pago supera el saldo pendiente de compras o el extracto no tiene compras que pagar.
 - `GET /api/credit-cards/:id/statements` → `{ creditCardId, statements }`, del más reciente al más antiguo.
 
 `status` toma los valores `PENDING`, `PARTIAL`, `PAID`, `OVERDUE` y `NO_CHARGES`.

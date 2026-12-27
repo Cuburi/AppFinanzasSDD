@@ -106,6 +106,8 @@ model CreditCardStatement {
   cutoffDate   DateTime                     @db.Date
   dueDate      DateTime                     @db.Date
   amount       Decimal                      @db.Decimal(12, 2)
+  /// Frozen after installments existed: its installments are read live by cutoff. v1.0 statements stay false.
+  includesInstallments Boolean               @default(false)
   payments     CreditCardStatementPayment[]
   createdAt    DateTime                     @default(now())
 

@@ -60,7 +60,7 @@ test("credit card statements freeze once, serialize concurrent payments and neve
   ]);
   assert.equal(results.filter((result) => result.status === "fulfilled").length, 1);
   const rejected = results.find((result) => result.status === "rejected") as PromiseRejectedResult;
-  assert.equal(rejected.reason.message, "El pago supera el saldo pendiente del extracto.");
+  assert.equal(rejected.reason.message, "El pago supera el saldo pendiente de compras del extracto.");
 
   const paid = await cards.registerStatementPayment(OWNER, statement.id, { amount: 100_000, paidAt: "2097-07-05", notes: "Saldo" }, today);
   assert.deepEqual({ paidAmount: paid.paidAmount, remainingAmount: paid.remainingAmount, status: paid.status }, { paidAmount: 300_000, remainingAmount: 0, status: "PAID" });

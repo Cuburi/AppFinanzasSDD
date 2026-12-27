@@ -2,6 +2,7 @@ import { Prisma, type PrismaClient } from "../../../../lib/prisma-client.js";
 import type {
   CreditCardInstallmentRepository,
   NewCreditCardInstallmentPurchase,
+  StoredCreditCardInstallmentLine,
   StoredCreditCardInstallmentPurchase,
 } from "../../application/ports/credit-card-installment-repository.port.js";
 
@@ -43,6 +44,31 @@ const mapPurchase = (record: PurchaseRecord): StoredCreditCardInstallmentPurchas
     paidBeforeTracking: installment.paidBeforeTracking,
     paidAt: installment.paidAt ? businessDateFromPrisma(installment.paidAt) : null,
   })),
+});
+
+type LineRecord = {
+  id: string;
+  purchaseId: string;
+  number: number;
+  amount: DecimalLike;
+  cutoffDate: Date;
+  paidBeforeTracking: boolean;
+  paidAt: Date | null;
+  purchase: { description: string; installmentCount: number };
+};
+
+const includePurchaseInfo = { purchase: { select: { description: true, installmentCount: true } } };
+const lineOrder = [{ cutoffDate: "asc" as const }, { purchase: { purchaseDate: "asc" as const } }, { purchase: { createdAt: "asc" as const } }, { number: "asc" as const }];
+
+const mapLine = (record: LineRecord): StoredCreditCardInstallmentLine => ({
+  id: record.id,
+  purchaseId: record.purchaseId,
+  description: record.purchase.description,
+  number: record.number,
+  installmentCount: record.purchase.installmentCount,
+  amount: toNumber(record.amount),
+  cutoffDate: businessDateFromPrisma(record.cutoffDate),
+  paid: record.paidBeforeTracking || record.paidAt !== null,
 });
 
 const purchaseData = (purchase: NewCreditCardInstallmentPurchase) => ({
@@ -95,6 +121,25 @@ export const createCreditCardInstallmentPrismaRepository = (db: PrismaClient): C
   async findByIdForOwner(ownerId, id) {
     const record = await db.creditCardInstallmentPurchase.findFirst({ where: { id, creditCard: { ownerId } }, include: includeInstallments });
     return record ? mapPurchase(record) : null;
+  },
+
+  async listInstallmentsByCutoffs(creditCardId, cutoffDates) {
+    if (cutoffDates.length === 0) return [];
+    const records = await db.creditCardInstallment.findMany({
+      where: { purchase: { creditCardId }, cutoffDate: { in: cutoffDates.map(businessDateToPrisma) } },
+      include: includePurchaseInfo,
+      orderBy: lineOrder,
+    });
+    return records.map(mapLine);
+  },
+
+  async listUnpaidInstallments(creditCardId) {
+    const records = await db.creditCardInstallment.findMany({
+      where: { purchase: { creditCardId }, paidBeforeTracking: false, paidAt: null },
+      include: includePurchaseInfo,
+      orderBy: lineOrder,
+    });
+    return records.map(mapLine);
   },
 
   async replace(ownerId, id, purchase, guard) {

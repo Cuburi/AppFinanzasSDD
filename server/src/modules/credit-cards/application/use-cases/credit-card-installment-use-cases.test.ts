@@ -60,6 +60,12 @@ const createInstallmentStore = () => {
     async listByCard(creditCardId) {
       return rows.filter((row) => row.creditCardId === creditCardId).map(copy);
     },
+    async listInstallmentsByCutoffs() {
+      return [];
+    },
+    async listUnpaidInstallments() {
+      return [];
+    },
     async findByIdForOwner(ownerId, id) {
       const row = rows.find((candidate) => candidate.id === id && candidate.ownerId === ownerId);
       return row ? copy(row) : null;

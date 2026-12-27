@@ -13,6 +13,7 @@ type StatementRecord = {
   cutoffDate: Date;
   dueDate: Date;
   amount: DecimalLike;
+  includesInstallments: boolean;
   payments: Array<{ id: string; amount: DecimalLike; paidAt: Date; notes: string | null }>;
 };
 
@@ -29,6 +30,7 @@ const mapStatement = (record: StatementRecord): StoredCreditCardStatement => ({
   cutoffDate: businessDateFromPrisma(record.cutoffDate),
   dueDate: businessDateFromPrisma(record.dueDate),
   amount: toNumber(record.amount),
+  includesInstallments: record.includesInstallments,
   payments: record.payments.map((payment) => ({
     id: payment.id,
     amount: toNumber(payment.amount),
@@ -54,6 +56,7 @@ export const createCreditCardStatementPrismaRepository = (db: PrismaClient): Cre
             periodEnd: businessDateToPrisma(statement.periodEnd),
             dueDate: businessDateToPrisma(statement.dueDate),
             amount: toDecimal(statement.amount),
+            includesInstallments: true,
           },
           include: includePayments,
         }),

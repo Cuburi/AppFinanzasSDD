@@ -17,7 +17,7 @@ export const createCreditCardsModule = (db: PrismaCreditCardsModuleDb = prisma, 
   const movementSummary = createCreditCardMovementSummaryPrismaAdapter(db as unknown as Parameters<typeof createCreditCardMovementSummaryPrismaAdapter>[0]);
   const statements = createCreditCardStatementPrismaRepository(db);
   const installments = createCreditCardInstallmentPrismaRepository(db);
-  const service = { ...createCreditCardUseCases({ creditCards, movementSummary, statements }), ...createCreditCardInstallmentUseCases({ creditCards, installments }) };
+  const service = { ...createCreditCardUseCases({ creditCards, movementSummary, statements, installments }), ...createCreditCardInstallmentUseCases({ creditCards, installments }) };
 
   return {
     router: createCreditCardsRouter({ service, ownerProvider, idempotencyStore: createPrismaIdempotencyStore(db as unknown as PrismaIdempotencyDb) }),

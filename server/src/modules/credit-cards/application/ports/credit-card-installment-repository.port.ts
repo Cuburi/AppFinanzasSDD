@@ -20,6 +20,19 @@ export type StoredCreditCardInstallmentPurchase = {
   installments: StoredCreditCardInstallment[];
 };
 
+/** One installment with the purchase data a statement shows. */
+export type StoredCreditCardInstallmentLine = {
+  id: string;
+  purchaseId: string;
+  description: string;
+  number: number;
+  installmentCount: number;
+  amount: number;
+  cutoffDate: string;
+  /** Paid before tracking or paid in the app. */
+  paid: boolean;
+};
+
 export type NewCreditCardInstallmentPurchase = Omit<StoredCreditCardInstallmentPurchase, "id" | "installments"> & {
   installments: Array<Omit<StoredCreditCardInstallment, "id" | "paidAt">>;
 };
@@ -41,4 +54,8 @@ export type CreditCardInstallmentRepository = {
   /** Same locking contract as `replace`; returns false when the purchase does not exist for the owner. */
   delete(ownerId: string, id: string, guard: (current: StoredCreditCardInstallmentPurchase) => void): Promise<boolean>;
   findByIdForOwner(ownerId: string, id: string): Promise<StoredCreditCardInstallmentPurchase | null>;
+  /** Installments of the card whose cutoff is one of `cutoffDates`, ordered by cutoff, purchase date, number. */
+  listInstallmentsByCutoffs(creditCardId: string, cutoffDates: string[]): Promise<StoredCreditCardInstallmentLine[]>;
+  /** Every installment of the card not paid yet (neither before tracking nor in the app), ordered like the above. */
+  listUnpaidInstallments(creditCardId: string): Promise<StoredCreditCardInstallmentLine[]>;
 };
