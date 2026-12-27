@@ -200,6 +200,13 @@ export const createMonthlyCyclePrismaAdapters = (db: MonthlyCycleDb): MonthlyCyc
     findById(movementId) {
       return db.movement.findUnique({ where: { id: movementId } });
     },
+    async findPaymentLinks(movementId) {
+      const [statementLink, fundedInstallments] = await Promise.all([
+        db.creditCardStatementPaymentPurchase.count({ where: { movementId } }),
+        db.creditCardInstallment.count({ where: { movementId } }),
+      ]);
+      return { paidInCardStatement: statementLink > 0, fundedCardInstallments: fundedInstallments > 0 };
+    },
     async create(args: {
       id?: string;
       type: MovementType;

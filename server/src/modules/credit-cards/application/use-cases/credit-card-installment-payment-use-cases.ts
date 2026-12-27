@@ -34,12 +34,21 @@ const SELECT_ITEMS_MESSAGE = "Selecciona al menos una compra o una cuota para pa
 const PURCHASE_NOT_IN_STATEMENT_MESSAGE = "La compra seleccionada no pertenece a este extracto.";
 const INSTALLMENT_NOT_IN_STATEMENT_MESSAGE = "La cuota seleccionada no pertenece a este extracto.";
 
+const FUTURE_PAYMENT_MESSAGE = "La fecha del pago no puede ser futura.";
+
 const hasDuplicates = (values: string[]) => new Set(values).size !== values.length;
 
 const installmentDescription = (line: { number: number; installmentCount: number; description: string }, cardName: string) =>
   `Cuota ${line.number}/${line.installmentCount} · ${line.description} · ${cardName}`;
 
 const businessToday = (today?: Date) => (today ? businessDateFromPrisma(today) : todayInBogota());
+
+/** Which installments a pay-off covers: a range when they are contiguous, otherwise the listed numbers. */
+const describeInstallmentNumbers = (numbers: number[]) => {
+  if (numbers.length === 1) return `cuota ${numbers[0]}`;
+  const contiguous = numbers.every((number, index) => index === 0 || number === numbers[index - 1]! + 1);
+  return contiguous ? `cuotas ${numbers[0]} a ${numbers[numbers.length - 1]}` : `cuotas ${numbers.join(", ")}`;
+};
 
 export const createCreditCardInstallmentPaymentUseCases = ({
   statements,
@@ -60,6 +69,7 @@ export const createCreditCardInstallmentPaymentUseCases = ({
     if (hasDuplicates(input.purchaseMovementIds)) throw new CreditCardValidationError("Hay compras repetidas en el pago.");
     if (hasDuplicates(input.installments.map((item) => item.installmentId))) throw new CreditCardValidationError("Hay cuotas repetidas en el pago.");
     const todayDay = businessToday(todayInstant);
+    if (input.paidAt > todayDay) throw new CreditCardValidationError(FUTURE_PAYMENT_MESSAGE);
 
     await unitOfWork.run(async (transaction) => {
       const statement = await transaction.lockStatement(ownerId, statementId);
@@ -107,7 +117,9 @@ export const createCreditCardInstallmentPaymentUseCases = ({
   },
 
   /** Pays every unpaid installment of a purchase (S12): month/pocket create one movement for the total. */
-  async payOffInstallmentPurchase(ownerId: string, purchaseId: string, input: PayOffInstallmentPurchaseInput): Promise<InstallmentPurchaseView> {
+  async payOffInstallmentPurchase(ownerId: string, purchaseId: string, input: PayOffInstallmentPurchaseInput, todayInstant?: Date): Promise<InstallmentPurchaseView> {
+    if (input.paidAt > businessToday(todayInstant)) throw new CreditCardValidationError(FUTURE_PAYMENT_MESSAGE);
+
     await unitOfWork.run(async (transaction) => {
       const locked = await transaction.lockInstallmentPurchase(ownerId, purchaseId);
       if (!locked) throw new InstallmentPurchaseNotFoundError();
@@ -117,9 +129,7 @@ export const createCreditCardInstallmentPaymentUseCases = ({
       if (unpaid.length === 0) throw new InstallmentPaymentConflictError("La compra no tiene cuotas pendientes por pagar.");
 
       const totalCents = unpaid.reduce((total, item) => total + toCents(item.amount), 0);
-      const first = unpaid[0]!;
-      const last = unpaid[unpaid.length - 1]!;
-      const range = unpaid.length === 1 ? `cuota ${first.number}` : `cuotas ${first.number} a ${last.number}`;
+      const range = describeInstallmentNumbers(unpaid.map((item) => item.number));
       const movementId =
         input.source.type === "EXTERNAL"
           ? null

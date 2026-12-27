@@ -860,3 +860,122 @@ test("a retried pay-off with the same Idempotency-Key is stored once", async () 
     server.close();
   }
 });
+
+test("funding errors are answered but not stored for the Idempotency-Key: a retry after fixing the state runs again (item payments)", async () => {
+  const failures = [new InstallmentFundingError(409, "No hay un mes activo para registrar el pago de la cuota."), new InstallmentFundingError(409, "Fondos insuficientes para este retiro del bolsillo."), new InstallmentFundingError(400, "La fecha del gasto debe estar dentro del mes vinculado.")];
+  let attempts = 0;
+  const server = createTestServer(
+    baseService({
+      async registerStatementItemPayment() {
+        const failure = failures[attempts];
+        attempts += 1;
+        if (failure) throw failure;
+        return storedStatement;
+      },
+    }),
+    { idempotencyStore: createMemoryIdempotencyStore() },
+  );
+  const init = { method: "POST", headers: { "Idempotency-Key": "item-key-funding" }, body: JSON.stringify(itemPaymentBody) };
+
+  try {
+    for (const failure of failures) {
+      const response = await request(server, itemPaymentPath, init);
+      assert.equal(response.status, failure.statusCode);
+      assert.deepEqual(await response.json(), { message: failure.message });
+    }
+    const fixed = await request(server, itemPaymentPath, init);
+    const replay = await request(server, itemPaymentPath, init);
+    assert.equal(fixed.status, 201);
+    assert.equal(replay.status, 201);
+    assert.equal(attempts, 4);
+  } finally {
+    server.close();
+  }
+});
+
+test("validation and ownership answers stay stored for the Idempotency-Key (item payments and pay-offs)", async () => {
+  let itemCalls = 0;
+  let payoffCalls = 0;
+  const server = createTestServer(
+    baseService({
+      async registerStatementItemPayment() { itemCalls += 1; throw new CreditCardValidationError("La cuota seleccionada no pertenece a este extracto."); },
+      async payOffInstallmentPurchase() { payoffCalls += 1; throw new InstallmentPaymentConflictError("La compra no tiene cuotas pendientes por pagar."); },
+    }),
+    { idempotencyStore: createMemoryIdempotencyStore() },
+  );
+
+  try {
+    const itemInit = { method: "POST", headers: { "Idempotency-Key": "item-key-validation" }, body: JSON.stringify(itemPaymentBody) };
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const response = await request(server, itemPaymentPath, itemInit);
+      assert.equal(response.status, 400);
+      assert.deepEqual(await response.json(), { message: "La cuota seleccionada no pertenece a este extracto." });
+    }
+    const payoffInit = { method: "POST", headers: { "Idempotency-Key": "payoff-key-conflict" }, body: JSON.stringify({ paidAt: "2026-12-20", source: { type: "EXTERNAL" } }) };
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const response = await request(server, payoffPath, payoffInit);
+      assert.equal(response.status, 409);
+      assert.deepEqual(await response.json(), { message: "La compra no tiene cuotas pendientes por pagar." });
+    }
+    assert.deepEqual([itemCalls, payoffCalls], [1, 1]);
+  } finally {
+    server.close();
+  }
+});
+
+test("funding errors are answered but not stored for the Idempotency-Key: a retry runs again (pay-off)", async () => {
+  let attempts = 0;
+  const server = createTestServer(
+    baseService({
+      async payOffInstallmentPurchase() {
+        attempts += 1;
+        if (attempts === 1) throw new InstallmentFundingError(409, "Fondos insuficientes para este retiro del bolsillo.");
+        return purchaseView;
+      },
+    }),
+    { idempotencyStore: createMemoryIdempotencyStore() },
+  );
+  const init = { method: "POST", headers: { "Idempotency-Key": "payoff-key-funding" }, body: JSON.stringify({ paidAt: "2026-12-20", source: { type: "POCKET", pocketId: "pocket-1" } }) };
+
+  try {
+    const rejected = await request(server, payoffPath, init);
+    assert.equal(rejected.status, 409);
+    assert.deepEqual(await rejected.json(), { message: "Fondos insuficientes para este retiro del bolsillo." });
+    const retried = await request(server, payoffPath, init);
+    assert.equal(retried.status, 200);
+    assert.equal(attempts, 2);
+  } finally {
+    server.close();
+  }
+});
+
+test("unexpected failures of item payments, pay-offs and installment purchases are logged with their scope before answering 500", async () => {
+  const boom = new Error("connection lost");
+  const server = createTestServer(
+    baseService({
+      async registerStatementItemPayment() { throw boom; },
+      async payOffInstallmentPurchase() { throw boom; },
+      async registerInstallmentPurchase() { throw boom; },
+    }),
+  );
+  const logged: unknown[][] = [];
+  const original = console.error;
+  console.error = (...args: unknown[]) => { logged.push(args); };
+
+  try {
+    const responses = [
+      await request(server, itemPaymentPath, { method: "POST", body: JSON.stringify(itemPaymentBody) }),
+      await request(server, payoffPath, { method: "POST", body: JSON.stringify({ paidAt: "2026-12-20", source: { type: "EXTERNAL" } }) }),
+      await request(server, "/api/credit-cards/card-1/installment-purchases", { method: "POST", body: JSON.stringify(purchaseBody) }),
+    ];
+    assert.deepEqual(responses.map((response) => response.status), [500, 500, 500]);
+  } finally {
+    console.error = original;
+    server.close();
+  }
+  assert.deepEqual(logged, [
+    ["[credit-cards] POST /credit-cards/statements/:id/item-payments failed", boom],
+    ["[credit-cards] POST /credit-cards/installment-purchases/:id/payoff failed", boom],
+    ["[credit-cards] POST /credit-cards/:id/installment-purchases failed", boom],
+  ]);
+});

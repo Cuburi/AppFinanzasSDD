@@ -123,6 +123,9 @@ test("movement workflow validates pocket deposits through ports inside the trans
       async findById() {
         return null;
       },
+      async findPaymentLinks() {
+        return { paidInCardStatement: false, fundedCardInstallments: false };
+      },
       async create(args) {
         calls.push(["movements.create", args.type, args.amount.toString(), args.targetPocketId]);
       },

@@ -60,12 +60,34 @@ const statusForError = (error: unknown) => {
   return 400;
 };
 
-/** Answers the rules of an installment payment know: they are final for an Idempotency-Key. Anything else is unexpected. */
+/** Rules of an installment payment that depend only on the statement or purchase: final answers for an Idempotency-Key. */
 const paymentRuleStatus = (error: unknown): number | null => {
   if (error instanceof CreditCardStatementNotFoundError || error instanceof InstallmentPurchaseNotFoundError) return 404;
   if (error instanceof CreditCardStatementPaymentError || error instanceof InstallmentPaymentConflictError) return 409;
-  if (error instanceof CreditCardValidationError || error instanceof InstallmentFundingError) return error.statusCode;
+  if (error instanceof CreditCardValidationError) return error.statusCode;
   return null;
+};
+
+/**
+ * A rule of the funding module (no active month, insufficient pocket funds, inactive pocket, date outside the month)
+ * depends on state outside the statement: it is answered, but it is thrown out of `runIdempotentCreate` so the
+ * Idempotency-Key is released and a retry runs again after the user fixes that state.
+ */
+class UnstoredAnswer extends Error {
+  constructor(
+    public readonly statusCode: number,
+    message: string,
+  ) {
+    super(message);
+    this.name = "UnstoredAnswer";
+  }
+}
+
+/** Rule errors of the credit-card side are final answers stored for the key; funding errors are not stored. Anything else is unexpected. */
+const storedRuleAnswer = (error: unknown): { statusCode: number; body: { message: string } } | null => {
+  if (error instanceof InstallmentFundingError) throw new UnstoredAnswer(error.statusCode, error.message);
+  const statusCode = paymentRuleStatus(error);
+  return statusCode === null ? null : { statusCode, body: { message: (error as Error).message } };
 };
 
 const handleError = (response: Response, error: unknown) => {
@@ -165,14 +187,19 @@ export const createCreditCardsRouter = ({
           try {
             return { statusCode: 201, body: await service.registerStatementItemPayment(ownerProvider(), request.params.id, input) };
           } catch (error) {
-            const statusCode = paymentRuleStatus(error);
-            if (statusCode !== null) return { statusCode, body: { message: (error as Error).message } };
+            const answer = storedRuleAnswer(error);
+            if (answer) return answer;
             throw error;
           }
         },
       });
       response.status(result.statusCode).json(result.body);
-    } catch {
+    } catch (error) {
+      if (error instanceof UnstoredAnswer) {
+        response.status(error.statusCode).json({ message: error.message });
+        return;
+      }
+      console.error("[credit-cards] POST /credit-cards/statements/:id/item-payments failed", error);
       response.status(500).json({ message: "No se pudo registrar el pago. Intentá de nuevo." });
     }
   });
@@ -196,14 +223,19 @@ export const createCreditCardsRouter = ({
           try {
             return { statusCode: 200, body: await service.payOffInstallmentPurchase(ownerProvider(), request.params.id, input) };
           } catch (error) {
-            const statusCode = paymentRuleStatus(error);
-            if (statusCode !== null) return { statusCode, body: { message: (error as Error).message } };
+            const answer = storedRuleAnswer(error);
+            if (answer) return answer;
             throw error;
           }
         },
       });
       response.status(result.statusCode).json(result.body);
-    } catch {
+    } catch (error) {
+      if (error instanceof UnstoredAnswer) {
+        response.status(error.statusCode).json({ message: error.message });
+        return;
+      }
+      console.error("[credit-cards] POST /credit-cards/installment-purchases/:id/payoff failed", error);
       response.status(500).json({ message: "No se pudo saldar la compra. Intentá de nuevo." });
     }
   });
@@ -235,7 +267,12 @@ export const createCreditCardsRouter = ({
         },
       });
       response.status(result.statusCode).json(result.body);
-    } catch {
+    } catch (error) {
+      if (error instanceof UnstoredAnswer) {
+        response.status(error.statusCode).json({ message: error.message });
+        return;
+      }
+      console.error("[credit-cards] POST /credit-cards/:id/installment-purchases failed", error);
       response.status(500).json({ message: "No se pudo registrar la compra a cuotas. Intentá de nuevo." });
     }
   });

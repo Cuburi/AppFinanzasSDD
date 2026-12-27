@@ -10,7 +10,7 @@ import { DomainError } from "../shared/service-errors.js";
 import type { MonthlyCyclePorts, MovementRecord } from "../application/ports/monthly-cycle-ports.js";
 import { resolveMonthlyCyclePorts, type MonthlyCycleWorkflowDependencies } from "./workflow-dependencies.js";
 
-import { businessDateToPrisma, isBusinessDateInMonth, todayInBogota } from "../../../shared/business-date.js";
+import { businessDateFromPrisma, businessDateToPrisma, isBusinessDateInMonth, todayInBogota } from "../../../shared/business-date.js";
 
 const SINGLE_USER_OWNER_ID = "single-user";
 
@@ -31,6 +31,11 @@ const assertExpenseBelongsToMonth = (
 
   return movement;
 };
+
+const PAID_PURCHASE_DELETE_MESSAGE = "Esta compra ya se pagó en un extracto de la tarjeta; no se puede borrar.";
+const PAID_PURCHASE_EDIT_MESSAGE = "Esta compra ya se pagó en un extracto de la tarjeta; no se puede cambiar el monto, la fecha ni la tarjeta.";
+const INSTALLMENT_FUNDING_MESSAGE = "Este movimiento pagó cuotas de una tarjeta de crédito; no se puede borrar ni cambiar el monto o la fecha.";
+const INSTALLMENT_FUNDING_CARD_MESSAGE = "Este movimiento pagó cuotas de una tarjeta de crédito; no se le puede asignar una tarjeta.";
 
 type MonthlyCycleTransactionPorts = Omit<MonthlyCyclePorts, "transactionRunner">;
 
@@ -89,6 +94,18 @@ export const createMovementService = (dependencies: MonthlyCycleWorkflowDependen
 
         const existingExpense = assertExpenseBelongsToMonth(await txPorts.movements.findById(input.expenseId), input.monthId);
 
+        const links = await txPorts.movements.findPaymentLinks(input.expenseId);
+        if (links.paidInCardStatement || links.fundedCardInstallments) {
+          const amountChanged = Number(existingExpense.amount.toString()) !== input.amount;
+          const dateChanged = (existingExpense.occurredAt ? businessDateFromPrisma(existingExpense.occurredAt) : null) !== input.occurredAt;
+          if (links.fundedCardInstallments && (amountChanged || dateChanged)) throw new DomainError(409, INSTALLMENT_FUNDING_MESSAGE);
+          // A funding expense never carries a card: with one it would count again as a purchase in a statement.
+          if (links.fundedCardInstallments && (input.creditCardId ?? null) !== null) throw new DomainError(409, INSTALLMENT_FUNDING_CARD_MESSAGE);
+          if (links.paidInCardStatement && (amountChanged || dateChanged || (existingExpense.creditCardId ?? null) !== (input.creditCardId ?? null))) {
+            throw new DomainError(409, PAID_PURCHASE_EDIT_MESSAGE);
+          }
+        }
+
         if (input.sourceSubcategoryId && !findMonthSubcategory(existingMonth, input.sourceSubcategoryId)) {
           throw new DomainError(404, "No se encontró la subcategoría en este mes.");
         }
@@ -126,6 +143,10 @@ export const createMovementService = (dependencies: MonthlyCycleWorkflowDependen
         const existingMonth = await lockMutableMonthForMutation(txPorts.months, monthId);
 
         assertExpenseBelongsToMonth(await txPorts.movements.findById(expenseId), monthId);
+
+        const links = await txPorts.movements.findPaymentLinks(expenseId);
+        if (links.paidInCardStatement) throw new DomainError(409, PAID_PURCHASE_DELETE_MESSAGE);
+        if (links.fundedCardInstallments) throw new DomainError(409, INSTALLMENT_FUNDING_MESSAGE);
 
         await txPorts.movements.delete(expenseId);
 

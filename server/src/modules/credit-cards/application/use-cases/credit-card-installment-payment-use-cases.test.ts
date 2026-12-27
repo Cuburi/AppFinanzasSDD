@@ -308,3 +308,39 @@ test("paying off rejects unknown purchases, nothing left and funding failures wi
     assert.deepEqual(world(), before, name);
   }
 });
+
+test("a payment date after today in Bogotá is rejected before anything is locked, funded or stored", async () => {
+  const lateNight = new Date("2026-12-27T00:00:00.000Z"); // the business day "today" (2026-12-27)
+  for (const [paidAt, accepted] of [["2026-12-28", false], ["2027-01-05", false], ["2026-12-27", true]] as const) {
+    const item = createHarness();
+    const itemBefore = item.snapshot();
+    const run = () => item.useCases.registerStatementItemPayment(OWNER, "st-1", pay({ paidAt, installments: [{ installmentId: "i-1", source: EXTERNAL }] }), lateNight);
+    if (accepted) {
+      await run();
+    } else {
+      await assert.rejects(run, (error: unknown) => error instanceof CreditCardValidationError && error.statusCode === 400 && error.message === "La fecha del pago no puede ser futura.");
+      assert.deepEqual(item.world(), itemBefore);
+    }
+
+    const payoff = createHarness();
+    const payoffBefore = payoff.snapshot();
+    const runPayoff = () => payoff.useCases.payOffInstallmentPurchase(OWNER, "ip-1", { paidAt, source: POCKET }, lateNight);
+    if (accepted) {
+      await runPayoff();
+    } else {
+      await assert.rejects(runPayoff, (error: unknown) => error instanceof CreditCardValidationError && error.statusCode === 400 && error.message === "La fecha del pago no puede ser futura.");
+      assert.deepEqual(payoff.world(), payoffBefore);
+    }
+  }
+});
+
+test("paying off lists the installments when the unpaid ones are not contiguous", async () => {
+  const { useCases, world } = createHarness();
+  const purchase = world().purchases.find((candidate) => candidate.id === "ip-1")!;
+  purchase.installments[1]!.paidAt = "2026-12-10";
+  purchase.installments[1]!.paymentSource = "EXTERNAL";
+
+  await useCases.payOffInstallmentPurchase(OWNER, "ip-1", { paidAt: "2026-12-20", source: MONTH }, TODAY);
+
+  assert.deepEqual(world().movements.map((movement) => [movement.amount, movement.description]), [[600_000, "Saldo de compra · Celular · Visa (cuotas 1, 3)"]]);
+});

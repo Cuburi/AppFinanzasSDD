@@ -7,7 +7,7 @@ import { PaymentMethod } from "../../lib/prisma-client.js";
 import { createMemoryIdempotencyStore } from "../../lib/idempotency.js";
 import { createMonthlyCycleRouter, monthlyCycleRouter } from "./routes.js";
 import { DomainError, SemanticError } from "./shared/service-errors.js";
-import { createStrictDepositToPocketUseCase } from "./application/use-cases/movement-use-cases.js";
+import { createMovementUseCases, createStrictDepositToPocketUseCase } from "./application/use-cases/movement-use-cases.js";
 import type { MonthlyCyclePorts } from "./application/ports/monthly-cycle-ports.js";
 import type { BasicMonthlyReportView, MonthView, MonthlyLedgerView } from "./dto/index.js";
 
@@ -1245,6 +1245,62 @@ test("monthlyCycleRouter keeps missing Idempotency-Key compatible for selected c
     assert.equal(first.status, 201);
     assert.equal(second.status, 201);
     assert.equal(calls, 2);
+  } finally {
+    server.close();
+  }
+});
+
+const createLinkedExpensePorts = (links: { paidInCardStatement: boolean; fundedCardInstallments: boolean }) => {
+  const writes: string[] = [];
+  const monthRecord = { id: "month-1", year: 2026, month: 5, status: "ACTIVE", openedAt: new Date("2026-05-01T00:00:00.000Z"), closedAt: null, incomes: [], categories: [], movements: [] };
+  const txPorts = {
+    months: { async lockForMutation() { return monthRecord; }, async findById() { return monthRecord; } },
+    movements: {
+      async findById(id: string) { return { id, type: "EXPENSE", monthId: "month-1", amount: { toString: () => "75.00" }, occurredAt: new Date("2026-05-10T00:00:00.000Z"), creditCardId: null }; },
+      async findPaymentLinks() { return links; },
+      async updateExpense() { writes.push("update"); },
+      async delete() { writes.push("delete"); },
+    },
+    creditCards: { async ensureCreditCardIsActive() {} },
+  };
+  const ports = { transactionRunner: { async run<T>(work: (tx: never) => Promise<T>) { return work(txPorts as never); } } } as unknown as MonthlyCyclePorts;
+  return { ports, writes };
+};
+
+test("DELETE /api/months/:id/expenses/:expenseId answers 409 with a plain message for an expense paid in a card statement", async () => {
+  const { ports, writes } = createLinkedExpensePorts({ paidInCardStatement: true, fundedCardInstallments: false });
+  const server = createTestServer(createMovementUseCases(ports) as unknown as Parameters<typeof monthlyCycleRouter>[0]);
+
+  try {
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("Test server did not bind to a port.");
+    const response = await fetch(`http://127.0.0.1:${address.port}/api/months/month-1/expenses/expense-1`, { method: "DELETE" });
+
+    assert.equal(response.status, 409);
+    assert.deepEqual(await response.json(), { message: "Esta compra ya se pagó en un extracto de la tarjeta; no se puede borrar." });
+    assert.deepEqual(writes, []);
+  } finally {
+    server.close();
+  }
+});
+
+test("PATCH and DELETE on an installment funding expense answer 409 and change nothing", async () => {
+  const { ports, writes } = createLinkedExpensePorts({ paidInCardStatement: false, fundedCardInstallments: true });
+  const server = createTestServer(createMovementUseCases(ports) as unknown as Parameters<typeof monthlyCycleRouter>[0]);
+  const message = "Este movimiento pagó cuotas de una tarjeta de crédito; no se puede borrar ni cambiar el monto o la fecha.";
+
+  try {
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("Test server did not bind to a port.");
+    const url = `http://127.0.0.1:${address.port}/api/months/month-1/expenses/expense-1`;
+    const patched = await fetch(url, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ amount: 80, occurredAt: "2026-05-10", paymentMethod: PaymentMethod.NON_CASH }) });
+    const deleted = await fetch(url, { method: "DELETE" });
+
+    assert.equal(patched.status, 409);
+    assert.deepEqual(await patched.json(), { message });
+    assert.equal(deleted.status, 409);
+    assert.deepEqual(await deleted.json(), { message });
+    assert.deepEqual(writes, []);
   } finally {
     server.close();
   }

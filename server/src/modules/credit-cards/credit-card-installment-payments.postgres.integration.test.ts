@@ -56,19 +56,22 @@ const setup = async () => {
   const buy = (description: string, totalAmount: number, installmentCount: number, installmentsPaidBefore = 0) =>
     cards.registerInstallmentPurchase(OWNER, card.id, { description, totalAmount, installmentCount, purchaseDate: "2097-06-20", installmentsPaidBefore }, TODAY);
   const closedStatement = async () => (await cards.listCurrentStatementSummaries(OWNER, TODAY)).cards.find((summary) => summary.creditCardId === card.id)!;
+  // Counts are scoped to this fixture's card and pocket (funding movements carry the card name), never global.
+  const movementCount = () =>
+    prisma.movement.count({ where: { OR: [{ creditCardId: card.id }, { targetPocketId: pocket.id }, { sourcePocketId: pocket.id }, { description: { contains: card.name } }] } });
   const snapshot = async () => ({
-    movements: await prisma.movement.count(),
+    movements: await movementCount(),
     available: (await monthlyCycle.getMonth(month!.id)).availableMoney,
     payments: await prisma.creditCardStatementPayment.count({ where: { statement: { creditCardId: card.id } } }),
-    links: await prisma.creditCardStatementPaymentPurchase.count(),
+    links: await prisma.creditCardStatementPaymentPurchase.count({ where: { payment: { statement: { creditCardId: card.id } } } }),
     paid: await prisma.creditCardInstallment.count({ where: { purchase: { creditCardId: card.id }, paidAt: { not: null } } }),
     pocket: await pocketBalance(),
   });
-  return { cards, monthlyCycle, month, subcategoryId, card, pocket, fundPocket, pocketBalance, cardExpense, buy, closedStatement, snapshot };
+  return { cards, monthlyCycle, month, subcategoryId, card, pocket, fundPocket, pocketBalance, movementCount, cardExpense, buy, closedStatement, snapshot };
 };
 
 test("an item payment pays purchases and installments from each source and keeps the month honest", async () => {
-  const { cards, monthlyCycle, month, subcategoryId, card, pocket, fundPocket, pocketBalance, cardExpense, buy, closedStatement } = await setup();
+  const { cards, monthlyCycle, month, subcategoryId, card, pocket, fundPocket, pocketBalance, movementCount, cardExpense, buy, closedStatement } = await setup();
   await fundPocket(500_000);
   const expense = await cardExpense(100_000);
   const phone = await buy("Celular", 900_000, 3);
@@ -80,7 +83,7 @@ test("an item payment pays purchases and installments from each source and keeps
 
   const availableBefore = (await monthlyCycle.getMonth(month.id)).availableMoney;
   const marketBefore = (await monthlyCycle.getMonth(month.id)).categories[0]!.subcategories[0]!.available;
-  const movementsBefore = await prisma.movement.count();
+  const movementsBefore = await movementCount();
   const pocketBefore = await pocketBalance();
   const idOf = (purchase: Awaited<ReturnType<typeof buy>>, number: number) => purchase.installments.find((installment) => installment.number === number)!.id;
 
@@ -106,7 +109,7 @@ test("an item payment pays purchases and installments from each source and keeps
   assert.deepEqual(paid.payments.map((payment) => [payment.amount, payment.paidAt]), [[100_000, PAID_AT]]);
 
   // Month source: one EXPENSE in the chosen subcategory, no credit card, availability down by exactly the installment.
-  const funding = await prisma.movement.findMany({ where: { description: { startsWith: "Cuota" }, id: { not: expense.id } }, orderBy: { description: "asc" } });
+  const funding = await prisma.movement.findMany({ where: { description: { startsWith: "Cuota" }, id: { not: expense.id }, OR: [{ description: { contains: card.name } }] }, orderBy: { description: "asc" } });
   assert.deepEqual(funding.map((movement) => [movement.type, movement.description, movement.amount.toString()]), [
     [MovementType.DEFICIT_COVER_FROM_POCKET, `Cuota 1/2 · Nevera · ${card.name}`, "200000"],
     [MovementType.EXPENSE, `Cuota 1/3 · Celular · ${card.name}`, "300000"],
@@ -122,7 +125,7 @@ test("an item payment pays purchases and installments from each source and keeps
 
   // Pocket source lowers the pocket; external adds no movement at all; two new movements in total.
   assert.equal(await pocketBalance(), pocketBefore - 200_000);
-  assert.equal(await prisma.movement.count(), movementsBefore + 2);
+  assert.equal(await movementCount(), movementsBefore + 2);
   const rows = await prisma.creditCardInstallment.findMany({ where: { id: { in: [idOf(phone, 1), idOf(fridge, 1), idOf(washer, 1)] } }, orderBy: { amount: "desc" } });
   assert.deepEqual(rows.map((row) => [row.paymentSource, row.movementId !== null, row.paidAt?.toISOString().slice(0, 10)]), [
     ["CURRENT_MONTH", true, PAID_AT],
@@ -138,13 +141,13 @@ test("an item payment pays purchases and installments from each source and keeps
   await assert.rejects(() => cards.deleteInstallmentPurchase(OWNER, phone.id), { message: "La compra ya tiene cuotas pagadas en la app; no se puede editar ni borrar." });
 
   // Paying the same items again is refused and changes nothing.
-  const before = { movements: await prisma.movement.count(), available: monthAfter.availableMoney };
+  const before = { movements: await movementCount(), available: monthAfter.availableMoney };
   await assert.rejects(() => cards.registerStatementItemPayment(OWNER, statement.id, { paidAt: PAID_AT, purchaseMovementIds: [expense.id], installments: [] }, TODAY), { message: "La compra seleccionada ya está pagada." });
   await assert.rejects(
     () => cards.registerStatementItemPayment(OWNER, statement.id, { paidAt: PAID_AT, purchaseMovementIds: [], installments: [{ installmentId: idOf(phone, 1), source: { type: "CURRENT_MONTH", subcategoryId } }] }, TODAY),
     { message: "La cuota seleccionada ya está pagada." },
   );
-  assert.deepEqual({ movements: await prisma.movement.count(), available: (await monthlyCycle.getMonth(month.id)).availableMoney }, before);
+  assert.deepEqual({ movements: await movementCount(), available: (await monthlyCycle.getMonth(month.id)).availableMoney }, before);
 });
 
 test("a failure in the middle of an item payment leaves nothing half-done and funding rules reach the caller", async () => {
@@ -166,7 +169,7 @@ test("a failure in the middle of an item payment leaves nothing half-done and fu
   assert.deepEqual(await snapshot(), before);
 
   const rejected: Array<[string, Parameters<typeof cards.registerStatementItemPayment>[2], number, string]> = [
-    ["date outside the month", { paidAt: "2097-08-02", purchaseMovementIds: [], installments: [month1] }, 400, "La fecha del gasto debe estar dentro del mes vinculado."],
+    ["date outside the month", { paidAt: "2097-06-28", purchaseMovementIds: [], installments: [month1] }, 400, "La fecha del gasto debe estar dentro del mes vinculado."],
     ["unknown subcategory", { paidAt: PAID_AT, purchaseMovementIds: [], installments: [{ ...month1, source: { type: "CURRENT_MONTH", subcategoryId: "missing" } }] }, 404, "No se encontró la subcategoría en este mes."],
     ["unknown pocket", { paidAt: PAID_AT, purchaseMovementIds: [], installments: [{ ...pocket2, source: { type: "POCKET", pocketId: "missing" } }] }, 404, "No se encontró Bolsillo de origen."],
   ];
@@ -194,21 +197,21 @@ test("a failure in the middle of an item payment leaves nothing half-done and fu
 });
 
 test("paying off a purchase creates one movement for the whole remainder and cannot be repeated", async () => {
-  const { cards, monthlyCycle, month, subcategoryId, card, pocket, fundPocket, pocketBalance, buy } = await setup();
+  const { cards, monthlyCycle, month, subcategoryId, card, pocket, fundPocket, pocketBalance, movementCount, buy } = await setup();
   await fundPocket(500_000);
   const purchase = await buy("Televisor", 1_000_000, 4, 1);
   const available = (await monthlyCycle.getMonth(month.id)).availableMoney;
-  const movements = await prisma.movement.count();
+  const movements = await movementCount();
 
   // Insufficient pocket funds: nothing changes.
-  await assert.rejects(() => cards.payOffInstallmentPurchase(OWNER, purchase.id, { paidAt: PAID_AT, source: { type: "POCKET", pocketId: pocket.id } }), { statusCode: 409, message: "Fondos insuficientes para este retiro del bolsillo." });
-  assert.equal(await prisma.movement.count(), movements);
+  await assert.rejects(() => cards.payOffInstallmentPurchase(OWNER, purchase.id, { paidAt: PAID_AT, source: { type: "POCKET", pocketId: pocket.id } }, TODAY), { statusCode: 409, message: "Fondos insuficientes para este retiro del bolsillo." });
+  assert.equal(await movementCount(), movements);
   assert.equal((await cards.listInstallmentPurchases(OWNER, card.id)).purchases[0]!.paidCount, 1);
 
   // Remainder 750.000 (3 installments of 250.000) from the month: one expense, shared by the three installments.
   const [first, second] = await Promise.allSettled([
-    cards.payOffInstallmentPurchase(OWNER, purchase.id, { paidAt: PAID_AT, source: { type: "CURRENT_MONTH", subcategoryId } }),
-    cards.payOffInstallmentPurchase(OWNER, purchase.id, { paidAt: PAID_AT, source: { type: "CURRENT_MONTH", subcategoryId } }),
+    cards.payOffInstallmentPurchase(OWNER, purchase.id, { paidAt: PAID_AT, source: { type: "CURRENT_MONTH", subcategoryId } }, TODAY),
+    cards.payOffInstallmentPurchase(OWNER, purchase.id, { paidAt: PAID_AT, source: { type: "CURRENT_MONTH", subcategoryId } }, TODAY),
   ]);
   const results = [first, second];
   assert.equal(results.filter((result) => result.status === "fulfilled").length, 1);
@@ -216,7 +219,7 @@ test("paying off a purchase creates one movement for the whole remainder and can
   const view = (results.find((result) => result.status === "fulfilled") as PromiseFulfilledResult<Awaited<ReturnType<typeof cards.payOffInstallmentPurchase>>>).value;
   assert.deepEqual({ paidCount: view.paidCount, remainingCount: view.remainingCount, remainingAmount: view.remainingAmount }, { paidCount: 4, remainingCount: 0, remainingAmount: 0 });
 
-  assert.equal(await prisma.movement.count(), movements + 1);
+  assert.equal(await movementCount(), movements + 1);
   const expense = await prisma.movement.findFirstOrThrow({ where: { description: `Saldo de compra · Televisor · ${card.name} (cuotas 2 a 4)` } });
   assert.deepEqual({ type: expense.type, amount: expense.amount.toString(), creditCardId: expense.creditCardId, sourceSubcategoryId: expense.sourceSubcategoryId }, { type: MovementType.EXPENSE, amount: "750000", creditCardId: null, sourceSubcategoryId: subcategoryId });
   assert.equal((await monthlyCycle.getMonth(month.id)).availableMoney, available - 750_000);
@@ -226,11 +229,61 @@ test("paying off a purchase creates one movement for the whole remainder and can
   // Pocket and external sources on other purchases.
   const pocketPurchase = await buy("Mesa", 300_000, 3);
   const pocketBefore = await pocketBalance();
-  await cards.payOffInstallmentPurchase(OWNER, pocketPurchase.id, { paidAt: PAID_AT, source: { type: "POCKET", pocketId: pocket.id } });
+  await cards.payOffInstallmentPurchase(OWNER, pocketPurchase.id, { paidAt: PAID_AT, source: { type: "POCKET", pocketId: pocket.id } }, TODAY);
   assert.equal(await pocketBalance(), pocketBefore - 300_000);
   const externalPurchase = await buy("Silla", 100_000, 2);
-  const countBefore = await prisma.movement.count();
-  await cards.payOffInstallmentPurchase(OWNER, externalPurchase.id, { paidAt: PAID_AT, source: { type: "EXTERNAL" } });
-  assert.equal(await prisma.movement.count(), countBefore);
-  await assert.rejects(() => cards.payOffInstallmentPurchase("another-owner", externalPurchase.id, { paidAt: PAID_AT, source: { type: "EXTERNAL" } }), { message: "No se encontró la compra a cuotas." });
+  const countBefore = await movementCount();
+  await cards.payOffInstallmentPurchase(OWNER, externalPurchase.id, { paidAt: PAID_AT, source: { type: "EXTERNAL" } }, TODAY);
+  assert.equal(await movementCount(), countBefore);
+  await assert.rejects(() => cards.payOffInstallmentPurchase("another-owner", externalPurchase.id, { paidAt: PAID_AT, source: { type: "EXTERNAL" } }, TODAY), { message: "No se encontró la compra a cuotas." });
+});
+
+test("two concurrent payments of the same installment pay it once: one succeeds, the other gets the already-paid 409", async () => {
+  const { cards, subcategoryId, card, movementCount, buy, closedStatement } = await setup();
+  const purchase = await buy("Concurrente", 600_000, 3);
+  const statement = (await closedStatement()).closedStatement;
+  const installmentId = purchase.installments.find((installment) => installment.number === 1)!.id;
+  const pay = () => cards.registerStatementItemPayment(OWNER, statement.id, { paidAt: PAID_AT, purchaseMovementIds: [], installments: [{ installmentId, source: { type: "CURRENT_MONTH", subcategoryId } }] }, TODAY);
+  const movementsBefore = await movementCount();
+
+  const results = await Promise.allSettled([pay(), pay()]);
+
+  assert.equal(results.filter((result) => result.status === "fulfilled").length, 1);
+  const rejection = results.find((result) => result.status === "rejected") as PromiseRejectedResult;
+  assert.deepEqual({ statusCode: (rejection.reason as { statusCode?: number }).statusCode, message: (rejection.reason as Error).message }, { statusCode: 409, message: "La cuota seleccionada ya está pagada." });
+  assert.equal(await movementCount(), movementsBefore + 1);
+  const funding = await prisma.movement.findMany({ where: { description: `Cuota 1/3 · Concurrente · ${card.name}` } });
+  assert.equal(funding.length, 1);
+  const row = await prisma.creditCardInstallment.findUniqueOrThrow({ where: { id: installmentId } });
+  assert.equal(row.movementId, funding[0]!.id);
+});
+
+test("the expense a statement payment covered and the expense that funded an installment cannot be deleted or have amount/date changed", async () => {
+  const { cards, monthlyCycle, month, subcategoryId, card, cardExpense, movementCount, buy, closedStatement } = await setup();
+  const expense = await cardExpense(60_000);
+  const purchase = await buy("Protegida", 600_000, 3);
+  const statement = (await closedStatement()).closedStatement;
+  await cards.registerStatementItemPayment(
+    OWNER,
+    statement.id,
+    { paidAt: PAID_AT, purchaseMovementIds: [expense.id], installments: [{ installmentId: purchase.installments[0]!.id, source: { type: "CURRENT_MONTH", subcategoryId } }] },
+    TODAY,
+  );
+  const funding = await prisma.movement.findFirstOrThrow({ where: { description: `Cuota 1/3 · Protegida · ${card.name}` } });
+  const before = await movementCount();
+  const edit = (id: string, change: Record<string, unknown>) => monthlyCycle.updateExpense({ monthId: month.id, expenseId: id, sourceSubcategoryId: subcategoryId, amount: 60_000, occurredAt: "2097-07-05", paymentMethod: PaymentMethod.NON_CASH, ...change });
+
+  await assert.rejects(() => monthlyCycle.deleteExpense(month.id, expense.id), { statusCode: 409, message: "Esta compra ya se pagó en un extracto de la tarjeta; no se puede borrar." });
+  await assert.rejects(() => edit(expense.id, { amount: 70_000, creditCardId: card.id }), { statusCode: 409, message: "Esta compra ya se pagó en un extracto de la tarjeta; no se puede cambiar el monto, la fecha ni la tarjeta." });
+  await assert.rejects(() => edit(expense.id, { occurredAt: "2097-07-06", creditCardId: card.id }), { statusCode: 409 });
+  await monthlyCycle.updateExpense({ monthId: month.id, expenseId: expense.id, sourceSubcategoryId: null, description: "Renombrada", amount: 60_000, occurredAt: "2097-07-05", paymentMethod: PaymentMethod.NON_CASH, creditCardId: card.id });
+
+  const fundingMessage = "Este movimiento pagó cuotas de una tarjeta de crédito; no se puede borrar ni cambiar el monto o la fecha.";
+  await assert.rejects(() => monthlyCycle.deleteExpense(month.id, funding.id), { statusCode: 409, message: fundingMessage });
+  await assert.rejects(() => edit(funding.id, { amount: 1 }), { statusCode: 409, message: fundingMessage });
+  await assert.rejects(() => edit(funding.id, { amount: 300_000, occurredAt: "2097-07-11" }), { statusCode: 409, message: fundingMessage });
+  await monthlyCycle.updateExpense({ monthId: month.id, expenseId: funding.id, sourceSubcategoryId: null, description: `Cuota 1/3 · Protegida · ${card.name} (editada)`, amount: 200_000, occurredAt: PAID_AT, paymentMethod: PaymentMethod.NON_CASH });
+
+  assert.equal(await movementCount(), before);
+  assert.equal((await prisma.creditCardInstallment.findUniqueOrThrow({ where: { id: purchase.installments[0]!.id } })).movementId, funding.id);
 });

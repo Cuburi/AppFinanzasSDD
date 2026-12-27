@@ -248,6 +248,8 @@ const createDbStub = ({
         return monthById;
       },
     },
+    creditCardStatementPaymentPurchase: { async count() { return 0; } },
+    creditCardInstallment: { async count() { return 0; } },
     movement: {
       async findUnique(args: { where: { id: string } }) {
         return monthById?.movements.find((movement) => movement.id === args.where.id) ?? null;

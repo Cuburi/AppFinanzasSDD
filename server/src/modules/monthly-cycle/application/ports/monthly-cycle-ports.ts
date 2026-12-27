@@ -50,8 +50,17 @@ export interface TemplateRepositoryPort {
 
 export type MovementRecord = MonthRecord["movements"][number];
 
+/** What other modules already attached to a movement; edits and deletes must respect it. */
+export type MovementPaymentLinks = {
+  /** The card expense was marked paid by a credit-card statement payment. */
+  paidInCardStatement: boolean;
+  /** The movement funded the payment of credit-card installments. */
+  fundedCardInstallments: boolean;
+};
+
 export interface MovementRepositoryPort {
   findById(movementId: string): Promise<MovementRecord | null>;
+  findPaymentLinks(movementId: string): Promise<MovementPaymentLinks>;
   create(args: {
     /** Lets a caller that needs to reference the movement in the same transaction choose its id. */
     id?: string;

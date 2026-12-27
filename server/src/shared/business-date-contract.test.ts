@@ -34,6 +34,7 @@ const fixture = () => {
   const tx = {
     months: { findById: async () => month, lockForMutation: async () => month },
     movements: {
+      findPaymentLinks: async () => ({ paidInCardStatement: false, fundedCardInstallments: false }),
       create: async (input: Parameters<MonthlyCyclePorts["movements"]["create"]>[0]) => {
         writes++;
         records.push(input);
