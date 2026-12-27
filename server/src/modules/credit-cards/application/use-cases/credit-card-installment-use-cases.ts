@@ -9,7 +9,7 @@ import type {
 import type { CreditCardRepository } from "../ports/credit-card-repository.port.js";
 import { CreditCardNotFoundError } from "./credit-card-use-cases.js";
 
-import { businessDateFromPrisma, todayInBogota } from "../../../../shared/business-date.js";
+import { todayInBogota } from "../../../../shared/business-date.js";
 
 const MAX_DESCRIPTION_LENGTH = 120;
 const INACTIVE_CARD_MESSAGE = "La tarjeta de crédito debe estar activa para registrar compras a cuotas.";
@@ -33,7 +33,7 @@ export class InstallmentPurchaseLockedError extends Error {
 }
 
 /** Purchase dates are bounded by the Bogotá business day, not the UTC date of the server clock. */
-const businessToday = (today?: Date) => (today ? businessDateFromPrisma(today) : todayInBogota());
+const businessToday = (today?: Date) => todayInBogota(today);
 
 const normalizeDescription = (value: string) => {
   const description = value.trim();

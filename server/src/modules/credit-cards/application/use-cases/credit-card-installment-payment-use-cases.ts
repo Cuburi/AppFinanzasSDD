@@ -7,7 +7,7 @@ import type { InstallmentPaymentMark, InstallmentPaymentUnitOfWork } from "../po
 import { InstallmentPurchaseNotFoundError, toPurchaseView } from "./credit-card-installment-use-cases.js";
 import { CreditCardStatementNotFoundError, CreditCardStatementPaymentError, toStoredStatementView } from "./credit-card-use-cases.js";
 
-import { businessDateFromPrisma, todayInBogota } from "../../../../shared/business-date.js";
+import { todayInBogota } from "../../../../shared/business-date.js";
 
 /** A rule of the funding module (monthly-cycle) that rejected the payment; it keeps that module's status and message. */
 export class InstallmentFundingError extends Error {
@@ -41,7 +41,7 @@ const hasDuplicates = (values: string[]) => new Set(values).size !== values.leng
 const installmentDescription = (line: { number: number; installmentCount: number; description: string }, cardName: string) =>
   `Cuota ${line.number}/${line.installmentCount} · ${line.description} · ${cardName}`;
 
-const businessToday = (today?: Date) => (today ? businessDateFromPrisma(today) : todayInBogota());
+const businessToday = (today?: Date) => todayInBogota(today);
 
 /** Which installments a pay-off covers: a range when they are contiguous, otherwise the listed numbers. */
 const describeInstallmentNumbers = (numbers: number[]) => {

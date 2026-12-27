@@ -310,7 +310,8 @@ test("paying off rejects unknown purchases, nothing left and funding failures wi
 });
 
 test("a payment date after today in Bogotá is rejected before anything is locked, funded or stored", async () => {
-  const lateNight = new Date("2026-12-27T00:00:00.000Z"); // the business day "today" (2026-12-27)
+  // 22:00 in Bogotá on 2026-12-27: the UTC date is already 2026-12-28, the business day is still the 27th.
+  const lateNight = new Date("2026-12-28T03:00:00.000Z");
   for (const [paidAt, accepted] of [["2026-12-28", false], ["2027-01-05", false], ["2026-12-27", true]] as const) {
     const item = createHarness();
     const itemBefore = item.snapshot();

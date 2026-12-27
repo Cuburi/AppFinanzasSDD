@@ -163,6 +163,11 @@ test("the purchase date limit uses the Bogotá business day", async () => {
   // 2026-12-28T03:00Z is still 2026-12-27 in Bogotá (UTC-5 at 22:00).
   const view = await useCases.registerInstallmentPurchase("owner-1", "card-1", { ...input, purchaseDate: "2026-12-27" }, new Date("2026-12-28T03:00:00.000Z"));
   assert.equal(view.purchaseDate, "2026-12-27");
+  // At that instant the UTC date is already 2026-12-28, but in Bogotá the 28th is still in the future.
+  await assert.rejects(
+    () => useCases.registerInstallmentPurchase("owner-1", "card-1", { ...input, purchaseDate: "2026-12-28" }, new Date("2026-12-28T03:00:00.000Z")),
+    { message: "La fecha de compra no puede ser futura." },
+  );
 });
 
 test("listing returns purchases of an owned card and 404s unknown cards", async () => {

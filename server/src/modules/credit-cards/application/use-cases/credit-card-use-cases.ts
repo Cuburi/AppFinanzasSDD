@@ -17,7 +17,7 @@ import type { CreditCardMovementSummaryPort } from "../ports/credit-card-movemen
 import type { CreditCardRepository } from "../ports/credit-card-repository.port.js";
 import type { CreditCardStatementRepository, StoredCreditCardStatement, StoredStatementPurchase } from "../ports/credit-card-statement-repository.port.js";
 
-import { businessDateFromPrisma, businessDateToPrisma, todayInBogota } from "../../../../shared/business-date.js";
+import { businessDateToPrisma, todayInBogota } from "../../../../shared/business-date.js";
 
 export class CreditCardNotFoundError extends Error {
   public readonly statusCode = 404;
@@ -47,7 +47,7 @@ export class CreditCardStatementPaymentError extends Error {
 }
 
 /** Statement periods and statuses use the Bogotá business day, not the UTC date of the server clock. */
-const businessToday = (today?: Date) => (today ? businessDateFromPrisma(today) : todayInBogota());
+const businessToday = (today?: Date) => todayInBogota(today);
 
 const toInstallmentViews = (lines: StoredCreditCardInstallmentLine[]): CreditCardStatementInstallmentView[] =>
   lines.map((line) => ({ id: line.id, description: line.description, number: line.number, installmentCount: line.installmentCount, amount: line.amount, paid: line.paid }));
