@@ -34,6 +34,8 @@ export type InstallmentPaymentTransaction = {
   listStatementPurchases(creditCardId: string, periodStart: string, periodEnd: string): Promise<StoredStatementPurchase[]>;
   /** Locks the purchases and installments (in a fixed order) and returns those that exist for the owner. */
   lockInstallments(ownerId: string, installmentIds: string[]): Promise<PayableInstallment[]>;
+  /** Locks (purchases first, then installments, in id order) and returns every installment of the card whose cutoff is `cutoffDate`, paid or not, read after locking. */
+  lockStatementInstallments(ownerId: string, creditCardId: string, cutoffDate: string): Promise<PayableInstallment[]>;
   /** Locks the purchase and all its installments; null when it does not exist for the owner. */
   lockInstallmentPurchase(ownerId: string, purchaseId: string): Promise<LockedInstallmentPurchase | null>;
   /** Creates the monthly-cycle movement for the request and returns its id. */

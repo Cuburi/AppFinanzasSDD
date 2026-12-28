@@ -35,6 +35,28 @@ const lockInstallmentRows = async (tx: TransactionClient, ownerId: string, insta
   return rows.map((row) => row.id);
 };
 
+const toPayable = (record: {
+  id: string;
+  purchaseId: string;
+  number: number;
+  amount: Prisma.Decimal;
+  cutoffDate: Date;
+  paidBeforeTracking: boolean;
+  paidAt: Date | null;
+  purchase: { description: string; installmentCount: number; creditCardId: string; creditCard: { name: string } };
+}) => ({
+  id: record.id,
+  purchaseId: record.purchaseId,
+  description: record.purchase.description,
+  number: record.number,
+  installmentCount: record.purchase.installmentCount,
+  amount: Number(record.amount.toString()),
+  cutoffDate: businessDateFromPrisma(record.cutoffDate),
+  paid: record.paidBeforeTracking || record.paidAt !== null,
+  creditCardId: record.purchase.creditCardId,
+  cardName: record.purchase.creditCard.name,
+});
+
 const createTransaction = (tx: TransactionClient, funding: FundingOperations): InstallmentPaymentTransaction => ({
   lockStatement: (ownerId, statementId) => lockStatement(tx, ownerId, statementId),
 
@@ -49,18 +71,31 @@ const createTransaction = (tx: TransactionClient, funding: FundingOperations): I
       where: { id: { in: lockedIds } },
       include: { purchase: { select: { description: true, installmentCount: true, creditCardId: true, creditCard: { select: { name: true } } } } },
     });
-    return records.map((record) => ({
-      id: record.id,
-      purchaseId: record.purchaseId,
-      description: record.purchase.description,
-      number: record.number,
-      installmentCount: record.purchase.installmentCount,
-      amount: Number(record.amount.toString()),
-      cutoffDate: businessDateFromPrisma(record.cutoffDate),
-      paid: record.paidBeforeTracking || record.paidAt !== null,
-      creditCardId: record.purchase.creditCardId,
-      cardName: record.purchase.creditCard.name,
-    }));
+    return records.map(toPayable);
+  },
+
+  async lockStatementInstallments(ownerId, creditCardId, cutoffDate) {
+    const cutoff = businessDateToPrisma(cutoffDate);
+    const purchases = await tx.$queryRaw<Array<{ id: string }>>`
+      SELECT p."id" FROM "CreditCardInstallmentPurchase" p
+      JOIN "CreditCard" c ON c."id" = p."creditCardId"
+      WHERE c."ownerId" = ${ownerId} AND p."creditCardId" = ${creditCardId}
+        AND p."id" IN (SELECT i."purchaseId" FROM "CreditCardInstallment" i WHERE i."cutoffDate" = ${cutoff})
+      ORDER BY p."id"
+      FOR UPDATE OF p`;
+    if (purchases.length === 0) return [];
+    const purchaseIds = purchases.map((purchase) => purchase.id);
+    await tx.$queryRaw`
+      SELECT i."id" FROM "CreditCardInstallment" i
+      WHERE i."cutoffDate" = ${cutoff} AND i."purchaseId" IN (${Prisma.join(purchaseIds)})
+      ORDER BY i."id"
+      FOR UPDATE OF i`;
+    // Read after locking so a payment committed by a concurrent request is seen.
+    const records = await tx.creditCardInstallment.findMany({
+      where: { cutoffDate: cutoff, purchaseId: { in: purchaseIds } },
+      include: { purchase: { select: { description: true, installmentCount: true, creditCardId: true, creditCard: { select: { name: true } } } } },
+    });
+    return records.map(toPayable);
   },
 
   async lockInstallmentPurchase(ownerId, purchaseId) {

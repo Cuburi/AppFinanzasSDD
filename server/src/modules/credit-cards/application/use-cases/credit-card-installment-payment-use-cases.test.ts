@@ -87,6 +87,9 @@ const createHarness = (options: { failFundingAt?: number; fundingError?: Error }
     async lockInstallments(ownerId, ids) {
       return allLines().filter((line) => ids.includes(line.id) && world.purchases.find((purchase) => purchase.id === line.purchaseId)!.ownerId === ownerId);
     },
+    async lockStatementInstallments(ownerId, creditCardId, cutoffDate) {
+      return allLines().filter((line) => line.creditCardId === creditCardId && line.cutoffDate === cutoffDate && world.purchases.find((purchase) => purchase.id === line.purchaseId)!.ownerId === ownerId);
+    },
     async lockInstallmentPurchase(ownerId, purchaseId) {
       const purchase = world.purchases.find((candidate) => candidate.id === purchaseId && candidate.ownerId === ownerId);
       if (!purchase) return null;
@@ -153,6 +156,8 @@ const createHarness = (options: { failFundingAt?: number; fundingError?: Error }
 const MONTH: InstallmentPaymentSourceInput = { type: "CURRENT_MONTH", subcategoryId: "sub-market" };
 const POCKET: InstallmentPaymentSourceInput = { type: "POCKET", pocketId: "pocket-1" };
 const EXTERNAL: InstallmentPaymentSourceInput = { type: "EXTERNAL" };
+const ALL_INSTALLMENTS: RegisterItemPaymentInput["installments"] = [{ installmentId: "i-1", source: EXTERNAL }, { installmentId: "n-1", source: EXTERNAL }, { installmentId: "o-2", source: EXTERNAL }];
+const INCOMPLETE_MESSAGE = "Las cuotas de este extracto se cobran completas: incluí todas las cuotas pendientes del corte.";
 const pay = (overrides: Partial<RegisterItemPaymentInput> = {}): RegisterItemPaymentInput => ({ paidAt: "2026-12-20", purchaseMovementIds: [], installments: [], ...overrides });
 
 test("an item payment pays the selected purchases once and each installment from its own source", async () => {
@@ -184,17 +189,49 @@ test("an item payment pays the selected purchases once and each installment from
   assert.deepEqual({ amount: view.amount, paidAmount: view.paidAmount, remainingAmount: view.remainingAmount, status: view.status }, { amount: 800_000, paidAmount: 750_000, remainingAmount: 50_000, status: "OVERDUE" });
 });
 
-test("an item payment can cover only purchases or only installments", async () => {
-  const purchasesOnly = createHarness();
-  await purchasesOnly.useCases.registerStatementItemPayment(OWNER, "st-1", pay({ purchaseMovementIds: ["m-1", "m-2"] }), TODAY);
-  assert.deepEqual(purchasesOnly.world().statements[0]!.payments.map((payment) => payment.amount), [150_000]);
-  assert.equal(purchasesOnly.world().movements.length, 0);
-
+test("an item payment can cover only installments or some purchases, always with every unpaid installment", async () => {
   const installmentsOnly = createHarness();
-  await installmentsOnly.useCases.registerStatementItemPayment(OWNER, "st-1", pay({ installments: [{ installmentId: "i-1", source: EXTERNAL }] }), TODAY);
+  await installmentsOnly.useCases.registerStatementItemPayment(OWNER, "st-1", pay({ installments: ALL_INSTALLMENTS }), TODAY);
   assert.deepEqual(installmentsOnly.world().statements[0]!.payments, []);
   assert.deepEqual(installmentsOnly.world().links, []);
   assert.equal(installmentsOnly.world().movements.length, 0);
+
+  const somePurchases = createHarness();
+  await somePurchases.useCases.registerStatementItemPayment(OWNER, "st-1", pay({ purchaseMovementIds: ["m-2"], installments: ALL_INSTALLMENTS }), TODAY);
+  assert.deepEqual(somePurchases.world().statements[0]!.payments.map((payment) => payment.amount), [50_000]);
+  assert.deepEqual(somePurchases.world().links, ["m-2"]);
+});
+
+test("a statement without unpaid installments accepts a payment with only purchases", async () => {
+  const { useCases, world } = createHarness();
+  await useCases.registerStatementItemPayment(OWNER, "st-1", pay({ installments: ALL_INSTALLMENTS }), TODAY);
+  const view = await useCases.registerStatementItemPayment(OWNER, "st-1", pay({ purchaseMovementIds: ["m-1", "m-2"] }), TODAY);
+  assert.deepEqual(world().statements[0]!.payments.map((payment) => payment.amount), [150_000]);
+  assert.equal(view.status, "PAID");
+
+  // A v1.0 statement (no installments) also takes purchases alone.
+  const old = createHarness();
+  await old.useCases.registerStatementItemPayment(OWNER, "st-old", pay({ purchaseMovementIds: ["m-prev"] }), TODAY);
+  assert.deepEqual(old.world().links, ["m-prev"]);
+});
+
+test("a payment missing any unpaid installment of the statement is refused with 409 and changes nothing", async () => {
+  const cases: Array<[string, RegisterItemPaymentInput]> = [
+    ["purchases only", pay({ purchaseMovementIds: ["m-1", "m-2"] })],
+    ["one installment missing", pay({ installments: ALL_INSTALLMENTS.slice(0, 2) })],
+    ["one installment missing with purchases", pay({ purchaseMovementIds: ["m-1"], installments: [ALL_INSTALLMENTS[0]!, ALL_INSTALLMENTS[2]!] })],
+  ];
+  for (const [name, input] of cases) {
+    const { useCases, snapshot, world } = createHarness();
+    const before = snapshot();
+    await assert.rejects(
+      () => useCases.registerStatementItemPayment(OWNER, "st-1", { ...input, installments: input.installments.map((item) => ({ ...item, source: MONTH })) }, TODAY),
+      (error: unknown) => error instanceof InstallmentPaymentConflictError && error.statusCode === 409 && error.message === INCOMPLETE_MESSAGE,
+      name,
+    );
+    assert.deepEqual(world(), before, name);
+    assert.equal(world().movements.length, 0, name);
+  }
 });
 
 const rejections: Array<[string, string, RegisterItemPaymentInput, new (...args: never[]) => Error, number, string]> = [
@@ -224,7 +261,7 @@ test("rejected item payments leave installments, payments, links and movements u
 
 test("a purchase paid before cannot be paid again and a payment cannot exceed what the purchases still owe", async () => {
   const harness = createHarness();
-  await harness.useCases.registerStatementItemPayment(OWNER, "st-1", pay({ purchaseMovementIds: ["m-1"] }), TODAY);
+  await harness.useCases.registerStatementItemPayment(OWNER, "st-1", pay({ purchaseMovementIds: ["m-1"], installments: ALL_INSTALLMENTS }), TODAY);
   const before = harness.snapshot();
   await assert.rejects(
     () => harness.useCases.registerStatementItemPayment(OWNER, "st-1", pay({ purchaseMovementIds: ["m-1", "m-2"] }), TODAY),
@@ -247,7 +284,7 @@ test("a funding failure in the middle undoes the installments already marked and
   const { useCases, snapshot, world } = createHarness({ failFundingAt: 2 });
   const before = snapshot();
   await assert.rejects(
-    () => useCases.registerStatementItemPayment(OWNER, "st-1", pay({ purchaseMovementIds: ["m-1"], installments: [{ installmentId: "i-1", source: MONTH }, { installmentId: "n-1", source: POCKET }] }), TODAY),
+    () => useCases.registerStatementItemPayment(OWNER, "st-1", pay({ purchaseMovementIds: ["m-1"], installments: [{ installmentId: "i-1", source: MONTH }, { installmentId: "n-1", source: POCKET }, ALL_INSTALLMENTS[2]!] }), TODAY),
     (error: unknown) => error instanceof InstallmentFundingError && error.statusCode === 409 && error.message === "Fondos insuficientes para este retiro del bolsillo.",
   );
   assert.deepEqual(world(), before);
@@ -258,7 +295,7 @@ test("monthly-cycle errors reach the caller with their status and message", asyn
     const { useCases, snapshot, world } = createHarness({ failFundingAt: 1, fundingError: new InstallmentFundingError(status, message) });
     const before = snapshot();
     await assert.rejects(
-      () => useCases.registerStatementItemPayment(OWNER, "st-1", pay({ installments: [{ installmentId: "i-1", source: MONTH }] }), TODAY),
+      () => useCases.registerStatementItemPayment(OWNER, "st-1", pay({ installments: [{ installmentId: "i-1", source: MONTH }, ALL_INSTALLMENTS[1]!, ALL_INSTALLMENTS[2]!] }), TODAY),
       (error: unknown) => error instanceof InstallmentFundingError && error.statusCode === status && error.message === message,
     );
     assert.deepEqual(world(), before);
@@ -315,7 +352,7 @@ test("a payment date after today in Bogotá is rejected before anything is locke
   for (const [paidAt, accepted] of [["2026-12-28", false], ["2027-01-05", false], ["2026-12-27", true]] as const) {
     const item = createHarness();
     const itemBefore = item.snapshot();
-    const run = () => item.useCases.registerStatementItemPayment(OWNER, "st-1", pay({ paidAt, installments: [{ installmentId: "i-1", source: EXTERNAL }] }), lateNight);
+    const run = () => item.useCases.registerStatementItemPayment(OWNER, "st-1", pay({ paidAt, installments: ALL_INSTALLMENTS }), lateNight);
     if (accepted) {
       await run();
     } else {

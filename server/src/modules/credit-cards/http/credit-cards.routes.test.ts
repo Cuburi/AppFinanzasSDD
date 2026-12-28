@@ -732,6 +732,7 @@ test("item payment errors keep their status and Spanish message", async () => {
     [new CreditCardStatementNotFoundError(), 404, "No se encontró el extracto de la tarjeta."],
     [new CreditCardValidationError("La cuota seleccionada no pertenece a este extracto."), 400, "La cuota seleccionada no pertenece a este extracto."],
     [new InstallmentPaymentConflictError("La cuota seleccionada ya está pagada."), 409, "La cuota seleccionada ya está pagada."],
+    [new InstallmentPaymentConflictError("Las cuotas de este extracto se cobran completas: incluí todas las cuotas pendientes del corte."), 409, "Las cuotas de este extracto se cobran completas: incluí todas las cuotas pendientes del corte."],
     [new CreditCardStatementPaymentError("El pago supera el saldo pendiente de compras del extracto."), 409, "El pago supera el saldo pendiente de compras del extracto."],
     [new InstallmentFundingError(409, "Fondos insuficientes para este retiro del bolsillo."), 409, "Fondos insuficientes para este retiro del bolsillo."],
     [new InstallmentFundingError(409, "Los meses cerrados no se pueden modificar."), 409, "Los meses cerrados no se pueden modificar."],
@@ -779,6 +780,26 @@ test("a retried item payment with the same Idempotency-Key is stored once and an
     assert.equal(second.status, 201);
     assert.deepEqual(await second.json(), await first.json());
     assert.equal(registrations, 2);
+  } finally {
+    server.close();
+  }
+});
+
+test("the incomplete-installments 409 is stored for the Idempotency-Key and replayed without running again", async () => {
+  const message = "Las cuotas de este extracto se cobran completas: incluí todas las cuotas pendientes del corte.";
+  let registrations = 0;
+  const server = createTestServer(
+    baseService({ async registerStatementItemPayment() { registrations += 1; throw new InstallmentPaymentConflictError(message); } }),
+    { idempotencyStore: createMemoryIdempotencyStore() },
+  );
+  const init = { method: "POST", headers: { "Idempotency-Key": "item-key-409" }, body: JSON.stringify({ paidAt: "2026-12-20", purchaseMovementIds: ["m-1"] }) };
+  try {
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const response = await request(server, itemPaymentPath, init);
+      assert.equal(response.status, 409);
+      assert.deepEqual(await response.json(), { message });
+    }
+    assert.equal(registrations, 1);
   } finally {
     server.close();
   }

@@ -159,6 +159,8 @@ test("a failure in the middle of an item payment leaves nothing half-done and fu
   const statement = (await closedStatement()).closedStatement;
   const month1 = { installmentId: first.installments[0]!.id, source: { type: "CURRENT_MONTH" as const, subcategoryId } };
   const pocket2 = { installmentId: second.installments[0]!.id, source: { type: "POCKET" as const, pocketId: pocket.id } };
+  const external2 = { installmentId: second.installments[0]!.id, source: { type: "EXTERNAL" as const } };
+  const month1AndSecond = [month1, external2];
   const before = await snapshot();
 
   // The month expense is created first; the pocket then lacks funds (200.000 > 50.000): everything rolls back.
@@ -169,9 +171,9 @@ test("a failure in the middle of an item payment leaves nothing half-done and fu
   assert.deepEqual(await snapshot(), before);
 
   const rejected: Array<[string, Parameters<typeof cards.registerStatementItemPayment>[2], number, string]> = [
-    ["date outside the month", { paidAt: "2097-06-28", purchaseMovementIds: [], installments: [month1] }, 400, "La fecha del gasto debe estar dentro del mes vinculado."],
-    ["unknown subcategory", { paidAt: PAID_AT, purchaseMovementIds: [], installments: [{ ...month1, source: { type: "CURRENT_MONTH", subcategoryId: "missing" } }] }, 404, "No se encontró la subcategoría en este mes."],
-    ["unknown pocket", { paidAt: PAID_AT, purchaseMovementIds: [], installments: [{ ...pocket2, source: { type: "POCKET", pocketId: "missing" } }] }, 404, "No se encontró Bolsillo de origen."],
+    ["date outside the month", { paidAt: "2097-06-28", purchaseMovementIds: [], installments: month1AndSecond }, 400, "La fecha del gasto debe estar dentro del mes vinculado."],
+    ["unknown subcategory", { paidAt: PAID_AT, purchaseMovementIds: [], installments: [{ ...month1, source: { type: "CURRENT_MONTH", subcategoryId: "missing" } }, external2] }, 404, "No se encontró la subcategoría en este mes."],
+    ["unknown pocket", { paidAt: PAID_AT, purchaseMovementIds: [], installments: [month1, { ...pocket2, source: { type: "POCKET", pocketId: "missing" } }] }, 404, "No se encontró Bolsillo de origen."],
   ];
   for (const [name, input, statusCode, message] of rejected) {
     await assert.rejects(() => cards.registerStatementItemPayment(OWNER, statement.id, input, TODAY), { statusCode, message }, name);
@@ -181,7 +183,7 @@ test("a failure in the middle of an item payment leaves nothing half-done and fu
   // Without a mutable active month the month source is refused; the closed month keeps its data.
   await prisma.month.update({ where: { id: month.id }, data: { status: MonthStatus.CLOSED, closedAt: date("2097-07-31") } });
   try {
-    await assert.rejects(() => cards.registerStatementItemPayment(OWNER, statement.id, { paidAt: PAID_AT, purchaseMovementIds: [], installments: [month1] }, TODAY), {
+    await assert.rejects(() => cards.registerStatementItemPayment(OWNER, statement.id, { paidAt: PAID_AT, purchaseMovementIds: [], installments: month1AndSecond }, TODAY), {
       statusCode: 409,
       message: "No hay un mes activo para registrar el pago de la cuota.",
     });
@@ -192,8 +194,35 @@ test("a failure in the middle of an item payment leaves nothing half-done and fu
   assert.equal((await monthlyCycle.getMonth(month.id)).availableMoney, before.available);
 
   // A payment that fits afterwards still works: the failures did not leave locks or state behind.
-  await cards.registerStatementItemPayment(OWNER, statement.id, { paidAt: PAID_AT, purchaseMovementIds: [expense.id], installments: [month1] }, TODAY);
+  await cards.registerStatementItemPayment(OWNER, statement.id, { paidAt: PAID_AT, purchaseMovementIds: [expense.id], installments: month1AndSecond }, TODAY);
   assert.equal((await snapshot()).movements, before.movements + 1);
+});
+
+test("a payment missing an unpaid installment of the statement is refused with 409 and changes nothing; purchases alone are fine once installments are paid", async () => {
+  const { cards, subcategoryId, cardExpense, buy, closedStatement, snapshot } = await setup();
+  const first = await cardExpense(40_000);
+  const second = await cardExpense(60_000, "2097-07-06");
+  const phone = await buy("Celular", 600_000, 3);
+  const fridge = await buy("Nevera", 400_000, 2);
+  const statement = (await closedStatement()).closedStatement;
+  const before = await snapshot();
+  const message = "Las cuotas de este extracto se cobran completas: incluí todas las cuotas pendientes del corte.";
+  const phone1 = { installmentId: phone.installments[0]!.id, source: { type: "CURRENT_MONTH" as const, subcategoryId } };
+  const fridge1 = { installmentId: fridge.installments[0]!.id, source: { type: "EXTERNAL" as const } };
+
+  for (const input of [
+    { paidAt: PAID_AT, purchaseMovementIds: [first.id], installments: [] },
+    { paidAt: PAID_AT, purchaseMovementIds: [first.id], installments: [phone1] },
+    { paidAt: PAID_AT, purchaseMovementIds: [], installments: [fridge1] },
+  ]) {
+    await assert.rejects(() => cards.registerStatementItemPayment(OWNER, statement.id, input, TODAY), { statusCode: 409, message });
+    assert.deepEqual(await snapshot(), before);
+  }
+
+  // Every installment plus only some purchases is accepted; afterwards the rest of the purchases can go alone.
+  await cards.registerStatementItemPayment(OWNER, statement.id, { paidAt: PAID_AT, purchaseMovementIds: [first.id], installments: [phone1, fridge1] }, TODAY);
+  const paid = await cards.registerStatementItemPayment(OWNER, statement.id, { paidAt: PAID_AT, purchaseMovementIds: [second.id], installments: [] }, TODAY);
+  assert.deepEqual({ status: paid.status, remainingAmount: paid.remainingAmount }, { status: "PAID", remainingAmount: 0 });
 });
 
 test("paying off a purchase creates one movement for the whole remainder and cannot be repeated", async () => {

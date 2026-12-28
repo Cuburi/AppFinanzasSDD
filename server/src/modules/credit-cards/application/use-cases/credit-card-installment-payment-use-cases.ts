@@ -34,6 +34,7 @@ const SELECT_ITEMS_MESSAGE = "Selecciona al menos una compra o una cuota para pa
 const PURCHASE_NOT_IN_STATEMENT_MESSAGE = "La compra seleccionada no pertenece a este extracto.";
 const INSTALLMENT_NOT_IN_STATEMENT_MESSAGE = "La cuota seleccionada no pertenece a este extracto.";
 
+const INSTALLMENTS_INCOMPLETE_MESSAGE = "Las cuotas de este extracto se cobran completas: incluí todas las cuotas pendientes del corte.";
 const FUTURE_PAYMENT_MESSAGE = "La fecha del pago no puede ser futura.";
 
 const hasDuplicates = (values: string[]) => new Set(values).size !== values.length;
@@ -88,6 +89,9 @@ export const createCreditCardInstallmentPaymentUseCases = ({
         if (purchasesCents > toCents(purchasesRemainingAmount)) throw new CreditCardStatementPaymentError("El pago supera el saldo pendiente de compras del extracto.");
       }
 
+      // The statement's installments are locked and read here, so a concurrent payment or pay-off cannot slip between the check and the marks.
+      const statementLines = statement.includesInstallments ? await transaction.lockStatementInstallments(ownerId, statement.creditCardId, statement.cutoffDate) : [];
+
       const lines = input.installments.length > 0 ? await transaction.lockInstallments(ownerId, input.installments.map((item) => item.installmentId)) : [];
       const selected = input.installments.map((item) => {
         const line = lines.find((candidate) => candidate.id === item.installmentId);
@@ -97,6 +101,10 @@ export const createCreditCardInstallmentPaymentUseCases = ({
         if (line.paid) throw new InstallmentPaymentConflictError("La cuota seleccionada ya está pagada.");
         return { line, source: item.source };
       });
+
+      // S9 (L19): installments are never optional; only purchases can be partially paid.
+      const selectedIds = new Set(selected.map(({ line }) => line.id));
+      if (statementLines.some((line) => !line.paid && !selectedIds.has(line.id))) throw new InstallmentPaymentConflictError(INSTALLMENTS_INCOMPLETE_MESSAGE);
 
       // Every rule of this module passed: fund each installment (monthly-cycle rules decide the rest), then store.
       const marks: InstallmentPaymentMark[] = [];
