@@ -1,13 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 
-import { Button, FeedbackBanner, MoneyInput, StatusPill } from "../../../components/ui";
+import { Button, FeedbackBanner, MoneyInput } from "../../../components/ui";
 import { api } from "../../../lib/api";
 import { formatBusinessDate } from "../../../lib/businessDate";
 import { formatCop, toMoneyInputValue } from "../../../lib/money";
 import type { CreditCardView, InstallmentPurchaseInput, InstallmentPurchaseView } from "../../../types";
-import { emptySourceDraft, errorMessage, newIdempotencyKey, sourceFromDraft, sourceLabels, todayInBogota, type SourceDraft } from "../model";
-import type { SourceOptions } from "../useSourceOptions";
-import { PaymentSourceFields } from "./PaymentSourceFields";
+import { errorMessage, newIdempotencyKey, pluralize, sourceLabels, todayInBogota } from "../model";
 
 const formatDate = (value: string) => formatBusinessDate(value, { day: "numeric", month: "short", year: "numeric" });
 
@@ -124,67 +122,30 @@ const PurchaseFormPanel = ({
   );
 };
 
-const PayOffForm = ({ onDone, options, purchase }: { onDone: (message: string) => Promise<void>; options: SourceOptions; purchase: InstallmentPurchaseView }) => {
-  const [draft, setDraft] = useState<SourceDraft>(emptySourceDraft);
-  const [paidAt, setPaidAt] = useState(todayInBogota);
-  const [error, setError] = useState<string | null>(null);
-  const [saving, setSaving] = useState(false);
-  const idempotencyKey = useRef<string | null>(null);
-  const edit = (apply: () => void) => {
-    idempotencyKey.current = null;
-    apply();
-  };
-
-  const submit = async (event: React.FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    if (paidAt > todayInBogota()) {
-      setError("La fecha del pago no puede ser futura.");
-      return;
-    }
-    const resolved = sourceFromDraft(draft, purchase.description);
-    if ("error" in resolved) {
-      setError(resolved.error);
-      return;
-    }
-    setSaving(true);
-    setError(null);
-    idempotencyKey.current ??= newIdempotencyKey();
-    try {
-      await api.payOffInstallmentPurchase(purchase.id, { paidAt, source: resolved.source }, { idempotencyKey: idempotencyKey.current });
-    } catch (payError) {
-      setError(errorMessage(payError, "No se pudo saldar la compra."));
-      setSaving(false);
-      return;
-    }
-    setSaving(false);
-    idempotencyKey.current = null;
-    await onDone("Compra saldada. Las cuotas pendientes quedaron pagadas con la fuente que elegiste.");
-  };
-
-  return (
-    <details className="credit-card-disclosure">
-      <summary>Saldar compra</summary>
-      <form aria-label={`Saldar compra ${purchase.description}`} className="credit-card-form" noValidate onSubmit={submit}>
-        <p className="credit-card-hint">{`Se pagará todo lo que falta: ${formatCop(purchase.remainingAmount)}.`}</p>
-        <PaymentSourceFields disabled={saving} draft={draft} onChange={(next) => edit(() => setDraft(next))} options={options} />
-        <label className="field">
-          <span>Fecha del pago</span>
-          <input disabled={saving} max={todayInBogota()} type="date" value={paidAt} onChange={(event) => { const value = event.target.value; edit(() => setPaidAt(value)); }} />
-        </label>
-        <Button disabled={saving} type="submit">Pagar lo que falta</Button>
-      </form>
-      {error ? <FeedbackBanner tone="error">{error}</FeedbackBanner> : null}
-    </details>
-  );
-};
-
 const installmentState = (installment: InstallmentPurchaseView["installments"][number]) => {
   if (installment.paidBeforeTracking) return "Pagada antes de usar la app";
   if (installment.paidAt) return `Pagada el ${formatDate(installment.paidAt)}${installment.paymentSource ? ` · ${sourceLabels[installment.paymentSource].replace(" (fuera de la app)", "")}` : ""}`;
   return "Pendiente";
 };
 
-const PurchaseItem = ({ onChanged, options, purchase }: { onChanged: (message: string) => Promise<void>; options: SourceOptions; purchase: InstallmentPurchaseView }) => {
+/** One segment per installment up to a readable number of them; a plain bar beyond that. */
+const Progress = ({ purchase }: { purchase: InstallmentPurchaseView }) => {
+  const label = `${purchase.paidCount} de ${purchase.installmentCount} cuotas pagadas`;
+  if (purchase.installmentCount > 24) {
+    return (
+      <div aria-label={label} className="credit-card-bar" role="img">
+        <i style={{ width: `${Math.round((purchase.paidCount / purchase.installmentCount) * 100)}%` }} />
+      </div>
+    );
+  }
+  return (
+    <div aria-label={label} className="credit-card-segs" role="img" style={{ gridTemplateColumns: `repeat(${purchase.installmentCount}, minmax(0, 1fr))` }}>
+      {Array.from({ length: purchase.installmentCount }, (_, index) => <i className={index < purchase.paidCount ? "on" : undefined} key={index} />)}
+    </div>
+  );
+};
+
+const PurchaseItem = ({ onChanged, onPayOff, purchase }: { onChanged: (message: string) => Promise<void>; onPayOff: (purchase: InstallmentPurchaseView, trigger: HTMLElement) => void; purchase: InstallmentPurchaseView }) => {
   const [error, setError] = useState<string | null>(null);
   const [deleting, setDeleting] = useState(false);
   // Same rule as the server (S13): installments paid in the app lock the purchase; those paid before tracking do not.
@@ -205,20 +166,34 @@ const PurchaseItem = ({ onChanged, options, purchase }: { onChanged: (message: s
   };
 
   return (
-    <article aria-label={`Compra a cuotas ${purchase.description}`} className="credit-card-purchase stack-sm">
-      <div className="credit-card-statement-heading">
-        <div>
+    <article aria-label={`Compra a cuotas ${purchase.description}`} className="credit-card-purchase">
+      <div className="credit-card-purchase-grid">
+        <div className="credit-card-row-text">
           <strong>{purchase.description}</strong>
-          <p>{`${formatCop(purchase.totalAmount)} en ${purchase.installmentCount} cuotas · compra del ${formatDate(purchase.purchaseDate)}`}</p>
+          <small>{`${formatCop(purchase.totalAmount)} en ${purchase.installmentCount} cuotas · compra del ${formatDate(purchase.purchaseDate)}`}</small>
         </div>
-        <StatusPill aria-label={`Progreso de ${purchase.description}`} tone={purchase.remainingCount === 0 ? "success" : "neutral"}>{`${purchase.paidCount} de ${purchase.installmentCount} pagadas`}</StatusPill>
+        <div className="credit-card-purchase-progress">
+          <strong>{`${purchase.paidCount} de ${purchase.installmentCount} pagadas`}</strong>
+          <Progress purchase={purchase} />
+        </div>
+        <div className="credit-card-purchase-field">
+          <span className="credit-card-label">Falta pagar</span>
+          <strong>{`${formatCop(purchase.remainingAmount)} · ${purchase.remainingCount} ${pluralize(purchase.remainingCount, "cuota", "cuotas")}`}</strong>
+        </div>
+        <div className="credit-card-purchase-field">
+          <span className="credit-card-label">Próxima cuota</span>
+          {purchase.nextInstallment ? (
+            <strong>{`Cuota ${purchase.nextInstallment.number} de ${purchase.installmentCount} · ${formatCop(purchase.nextInstallment.amount)} · corte ${formatDate(purchase.nextInstallment.cutoffDate)}`}</strong>
+          ) : (
+            <strong>Compra saldada</strong>
+          )}
+        </div>
+        <div className="credit-card-purchase-actions">
+          {purchase.remainingCount > 0 ? (
+            <Button aria-label={`Saldar la compra ${purchase.description}`} onClick={(event) => onPayOff(purchase, event.currentTarget)} type="button" variant="tertiary">Saldar compra</Button>
+          ) : null}
+        </div>
       </div>
-      <p>{`Falta pagar: ${formatCop(purchase.remainingAmount)}`}</p>
-      <p>
-        {purchase.nextInstallment
-          ? `Próxima cuota: cuota ${purchase.nextInstallment.number} de ${purchase.installmentCount} · ${formatCop(purchase.nextInstallment.amount)} · corte ${formatDate(purchase.nextInstallment.cutoffDate)}`
-          : "Compra saldada."}
-      </p>
       <details className="credit-card-disclosure">
         <summary>Ver cuotas</summary>
         <ul aria-label={`Cuotas de ${purchase.description}`} className="credit-card-items">
@@ -231,13 +206,12 @@ const PurchaseItem = ({ onChanged, options, purchase }: { onChanged: (message: s
           ))}
         </ul>
       </details>
-      {purchase.remainingCount > 0 ? <PayOffForm onDone={onChanged} options={options} purchase={purchase} /> : null}
       {locked ? (
         <p className="credit-card-hint">Tiene pagos registrados en la app: no se puede editar ni borrar.</p>
       ) : (
-        <>
-          <details className="credit-card-disclosure">
-            <summary>Editar compra</summary>
+        <details className="credit-card-disclosure">
+          <summary>Editar compra</summary>
+          <div className="stack-sm">
             <PurchaseFormPanel
               key={JSON.stringify(formFromPurchase(purchase))}
               initial={formFromPurchase(purchase)}
@@ -246,27 +220,27 @@ const PurchaseItem = ({ onChanged, options, purchase }: { onChanged: (message: s
               save={(input) => api.updateInstallmentPurchase(purchase.id, input)}
               submitLabel="Guardar cambios"
             />
-          </details>
-          <div>
-            <Button disabled={deleting} onClick={() => void remove()} type="button" variant="tertiary">Borrar compra</Button>
+            <div>
+              <Button disabled={deleting} onClick={() => void remove()} type="button" variant="tertiary">Borrar compra</Button>
+            </div>
           </div>
-        </>
+        </details>
       )}
       {error ? <FeedbackBanner tone="error">{error}</FeedbackBanner> : null}
     </article>
   );
 };
 
-/** Installment purchases of one card: register (S1, S6), progress (S5), pay off (S12), edit/delete while unpaid (S13). */
+/** Installment purchases of one card: progress and what is left (S5), pay off (S12), register incl. in-progress (S1, S6), edit/delete while unpaid (S13). */
 export const InstallmentPurchasesSection = ({
   card,
   onChanged,
-  options,
+  onPayOff,
   version,
 }: {
   card: CreditCardView;
   onChanged: (message: string) => Promise<void>;
-  options: SourceOptions;
+  onPayOff: (card: CreditCardView, purchase: InstallmentPurchaseView, trigger: HTMLElement) => void;
   version: number;
 }) => {
   const [state, setState] = useState<{ purchases: InstallmentPurchaseView[] | null; error: string | null }>({ purchases: null, error: null });
@@ -287,12 +261,12 @@ export const InstallmentPurchasesSection = ({
   }, [card.id, version]);
 
   return (
-    <article aria-label={`Compras a cuotas de ${card.name}`} className="credit-card-item stack-sm">
-      <strong>{`${card.name} · ${card.issuer}`}</strong>
+    <div aria-label={`Compras a cuotas de ${card.name}`} className="credit-card-purchases stack-sm" role="group">
+      <h3 className="credit-card-subtitle">{`${card.name} · ${card.issuer}`}</h3>
       {state.error ? <FeedbackBanner tone="error">{state.error}</FeedbackBanner> : null}
       {state.purchases === null && !state.error ? <p>Cargando compras a cuotas...</p> : null}
       {state.purchases?.length === 0 ? <p>Todavía no registraste compras a cuotas con esta tarjeta.</p> : null}
-      {state.purchases?.map((purchase) => <PurchaseItem key={purchase.id} onChanged={onChanged} options={options} purchase={purchase} />)}
+      {state.purchases?.map((purchase) => <PurchaseItem key={purchase.id} onChanged={onChanged} onPayOff={(item, trigger) => onPayOff(card, item, trigger)} purchase={purchase} />)}
       <details className="credit-card-disclosure">
         <summary>Registrar compra a cuotas</summary>
         <PurchaseFormPanel
@@ -303,6 +277,6 @@ export const InstallmentPurchasesSection = ({
           submitLabel="Registrar compra"
         />
       </details>
-    </article>
+    </div>
   );
 };
