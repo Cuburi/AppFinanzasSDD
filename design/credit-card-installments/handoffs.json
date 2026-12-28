@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "chosen": "05-tarjeta-real-flujo-completo.html",
+  "handoffs": {
+    "05-tarjeta-real-flujo-completo.html": {
+      "status": "in_progress",
+      "queued": false,
+      "sentAt": "2026-12-28T03:10:38.378Z",
+      "startedAt": "2026-12-28T03:11:10.180Z",
+      "implementedAt": null,
+      "feature": "odd/tasks/credit-card-installments.md",
+      "note": "Implementing 05 + phone 06 with mandatory installments (L19); server rule in parallel."
+    }
+  }
+}
