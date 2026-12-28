@@ -21,9 +21,14 @@ const assertIsolatedDev = () => {
   if (process.env.CI === "true" && schema === "public") return;
   assert.match(schema, /^credit_card_installment_payments_t1_[a-z0-9_]+$/);
 };
-test.after(() => prisma.$disconnect());
-
 const date = (day: string) => new Date(`${day}T00:00:00.000Z`);
+
+// CI runs every PostgreSQL file against one shared database with a single active month allowed:
+// close the 2097-07 fixture month so later files (e.g. guided closure) can open theirs.
+test.after(async () => {
+  await prisma.month.updateMany({ where: { year: 2097, month: 7, status: MonthStatus.ACTIVE }, data: { status: MonthStatus.CLOSED, closedAt: date("2097-07-31") } });
+  await prisma.$disconnect();
+});
 const money = (value: number) => new Prisma.Decimal(value.toFixed(2));
 
 const setup = async () => {
