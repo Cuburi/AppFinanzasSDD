@@ -1,0 +1,49 @@
+{
+  "title": "Tarjetas de crédito: qué debo, para cuándo y cómo pagar cuotas",
+  "brief": "La pantalla actual de tarjetas de crédito junta demasiada información, no se distingue cómo se usa y mirar qué se debe, para cuándo y pagar una cuota no es usable. Una persona que administra sus finanzas personales en Colombia (COP, UI en español), a diario en escritorio y celular. Trabajos en orden: 1) ver de un vistazo cuánto debo por tarjeta, cuánto este mes y para cuándo (a paz y salvo o no); 2) pagar los ítems del extracto cerrado (compras de 1 cuota y cuotas) eligiendo por cuota la fuente (Mes actual + subcategoría, Bolsillo, Externo) o saldar una compra entera; 3) seguir las compras a cuotas (3 de 12 pagadas, lo que falta, próxima cuota); 4) registrar una compra a cuotas, incluida una en curso con cuotas ya pagadas; 5) administrar tarjetas e historial, fuera del camino.",
+  "feature": "odd/tasks/credit-card-installments.md",
+  "artboards": [
+    {
+      "file": "01-que-debo-y-para-cuando.html",
+      "title": "01 · Qué debo y para cuándo",
+      "tradeoff": "Pantalla calmada que responde primero «cuánto y para cuándo» por tarjeta con una sola acción, y el pago vive en un cajón guiado de 3 pasos; cuesta un paso extra para pagar una sola cuota y esconde el detalle del extracto hasta abrir el pago.",
+      "width": 1440,
+      "height": 900
+    },
+    {
+      "file": "02-que-debo-y-para-cuando-movil.html",
+      "title": "02 · Qué debo y para cuándo (celular)",
+      "tradeoff": "La dirección 01 en 390 px: una columna, «Pagar» a todo el ancho y el cajón de pago a pantalla completa; las compras a cuotas se apilan y pierden la comparación en columnas.",
+      "width": 390,
+      "height": 844
+    },
+    {
+      "file": "03-agenda-de-pagos.html",
+      "title": "03 · Agenda de pagos",
+      "tradeoff": "Cronología de lo que vence y viene, con pago en la misma fila sin salir de la pantalla y compras a cuotas como tarjetas de progreso al costado; muestra mucho más a la vez y compite por atención con la fecha más urgente.",
+      "width": 1440,
+      "height": 900
+    },
+    {
+      "file": "04-tarjeta-con-pestanas.html",
+      "title": "04 · Tarjeta con pestañas",
+      "tradeoff": "Una tarjeta y un tema a la vez (Este mes, Compras a cuotas, Historial) con divulgación progresiva; es lo más ordenado por tarea pero obliga a cambiar de pestaña para ver el panorama de ambas tarjetas, que solo se resume en los selectores.",
+      "width": 1440,
+      "height": 900
+    },
+    {
+      "file": "05-tarjeta-real-flujo-completo.html",
+      "title": "05 · Tarjeta real, flujo completo",
+      "tradeoff": "La dirección 01 con cada tarjeta dibujada como plástico real (degradado por emisor, chip, estado en la propia tarjeta) y el recorrido completo clicable: resumen, qué pagás (las cuotas del corte siempre incluidas y bloqueadas, solo las compras se pueden desmarcar), de dónde sale, confirmá y éxito con el error de bolsillo sin fondos; se entiende de un vistazo y el pago se ve entero, pero el plástico ocupa alto que una lista compacta daría a más datos y los degradados por emisor son arte decorativo fuera de los tokens.",
+      "width": 1440,
+      "height": 900
+    },
+    {
+      "file": "06-tarjeta-real-flujo-completo-movil.html",
+      "title": "06 · Tarjeta real, flujo completo (celular)",
+      "tradeoff": "El mismo recorrido en 390 px, con las cuotas del corte siempre incluidas: tarjeta a todo el ancho arriba, barra fija inferior con «Pagar», cajón como hoja a pantalla completa con acción fija al pie; el plástico empuja el detalle hacia abajo y obliga a hacer scroll para ver las compras a cuotas.",
+      "width": 390,
+      "height": 844
+    }
+  ]
+}

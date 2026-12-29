@@ -88,6 +88,7 @@ model CreditCard {
   active     Boolean    @default(true)
   movements  Movement[]
   statements CreditCardStatement[]
+  installmentPurchases CreditCardInstallmentPurchase[]
   createdAt  DateTime   @default(now())
   updatedAt  DateTime   @updatedAt
 
@@ -105,6 +106,8 @@ model CreditCardStatement {
   cutoffDate   DateTime                     @db.Date
   dueDate      DateTime                     @db.Date
   amount       Decimal                      @db.Decimal(12, 2)
+  /// Frozen after installments existed: its installments are read live by cutoff. v1.0 statements stay false.
+  includesInstallments Boolean               @default(false)
   payments     CreditCardStatementPayment[]
   createdAt    DateTime                     @default(now())
 
@@ -119,9 +122,69 @@ model CreditCardStatementPayment {
   amount      Decimal             @db.Decimal(12, 2)
   paidAt      DateTime            @db.Date
   notes       String?
+  /// Single-purchase expenses covered by an item payment (S9); empty for v1.0 amount payments.
+  purchases   CreditCardStatementPaymentPurchase[]
   createdAt   DateTime            @default(now())
 
   @@index([statementId])
+}
+
+/// Links an item payment to a card expense it paid; a purchase is paid once (unique movement).
+model CreditCardStatementPaymentPurchase {
+  id         String                     @id @default(cuid())
+  paymentId  String
+  payment    CreditCardStatementPayment @relation(fields: [paymentId], references: [id], onDelete: Cascade)
+  movementId String                     @unique
+  movement   Movement                   @relation(fields: [movementId], references: [id], onDelete: Restrict)
+
+  @@index([paymentId])
+}
+
+/// Where the money of an installment paid in the app came from (S4).
+enum InstallmentPaymentSource {
+  CURRENT_MONTH
+  POCKET
+  EXTERNAL
+}
+
+/// A card purchase split into 2+ installments. It is not a Movement: registering it does not reduce monthly availability.
+model CreditCardInstallmentPurchase {
+  id                     String                  @id @default(cuid())
+  creditCardId           String
+  creditCard             CreditCard              @relation(fields: [creditCardId], references: [id], onDelete: Restrict)
+  description            String
+  totalAmount            Decimal                 @db.Decimal(12, 2)
+  installmentCount       Int
+  purchaseDate           DateTime                @db.Date
+  installmentsPaidBefore Int                     @default(0)
+  installments           CreditCardInstallment[]
+  createdAt              DateTime                @default(now())
+  updatedAt              DateTime                @updatedAt
+
+  @@index([creditCardId, purchaseDate])
+}
+
+/// One installment of a purchase, charged on the statement with `cutoffDate`.
+model CreditCardInstallment {
+  id                 String                        @id @default(cuid())
+  purchaseId         String
+  purchase           CreditCardInstallmentPurchase @relation(fields: [purchaseId], references: [id], onDelete: Cascade)
+  number             Int
+  amount             Decimal                       @db.Decimal(12, 2)
+  cutoffDate         DateTime                      @db.Date
+  /// Paid before the purchase was registered in the app: no balance in the app changed.
+  paidBeforeTracking Boolean                       @default(false)
+  paidAt             DateTime?                     @db.Date
+  /// Set with `paidAt` when paid in the app; null for installments paid before tracking.
+  paymentSource      InstallmentPaymentSource?
+  /// Funding movement (month expense or pocket withdrawal); null for external payments.
+  movementId         String?
+  movement           Movement?                     @relation(fields: [movementId], references: [id], onDelete: SetNull)
+  createdAt          DateTime                      @default(now())
+
+  @@unique([purchaseId, number])
+  @@index([cutoffDate])
+  @@index([movementId])
 }
 
 model Month {
@@ -216,6 +279,8 @@ model Movement {
   externalSourceLabel String?
   creditCardId        String?
   creditCard          CreditCard?       @relation(fields: [creditCardId], references: [id], onDelete: SetNull)
+  paidInstallments    CreditCardInstallment[]
+  paidStatementPurchases CreditCardStatementPaymentPurchase[]
   createdAt           DateTime          @default(now())
   updatedAt           DateTime          @updatedAt
 

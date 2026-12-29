@@ -566,6 +566,8 @@ const createIntegrationDb = (
         return { id: card.id };
       },
     },
+    creditCardStatementPaymentPurchase: { async count() { return 0; } },
+    creditCardInstallment: { async count() { return 0; } },
   };
 
   return { db, getCapturedMovements: () => capturedMovements };
