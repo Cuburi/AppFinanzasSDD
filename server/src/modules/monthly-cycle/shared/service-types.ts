@@ -266,4 +266,11 @@ export type MonthlyCycleDb = {
   creditCard: {
     findFirst(args: { where: { id: string; ownerId: string; active: boolean }; select: { id: true } }): Promise<{ id: string } | null>;
   };
+  /** Read-only links other modules attach to a movement (see `MovementPaymentLinks`). */
+  creditCardStatementPaymentPurchase: {
+    count(args: { where: { movementId: string } }): Promise<number>;
+  };
+  creditCardInstallment: {
+    count(args: { where: { movementId: string } }): Promise<number>;
+  };
 };

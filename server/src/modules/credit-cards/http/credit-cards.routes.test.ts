@@ -4,7 +4,11 @@ import express from "express";
 
 import { createMemoryIdempotencyStore } from "../../../lib/idempotency.js";
 import { CreditCardStatementNotFoundError, CreditCardStatementPaymentError } from "../application/use-cases/credit-card-use-cases.js";
-import type { CreditCardStatementSummaryListView, CreditCardStoredStatementView } from "../shared/types.js";
+import { InstallmentPurchaseLockedError, InstallmentPurchaseNotFoundError } from "../application/use-cases/credit-card-installment-use-cases.js";
+import { CreditCardNotFoundError } from "../application/use-cases/credit-card-use-cases.js";
+import { CreditCardValidationError } from "../domain/credit-card.js";
+import { InstallmentFundingError, InstallmentPaymentConflictError } from "../application/use-cases/credit-card-installment-payment-use-cases.js";
+import type { CreditCardStatementSummaryListView, CreditCardStoredStatementView, InstallmentPurchaseView } from "../shared/types.js";
 import { createCreditCardsRouter, type CreditCardsHttpService } from "./credit-cards.routes.js";
 
 const card = { id: "card-1", ownerId: "owner-1", issuer: "Visa", name: "Main", limit: null, closingDay: 15, dueDay: 28, active: true };
@@ -23,13 +27,20 @@ const statementSummary: CreditCardStatementSummaryListView = {
         periodEnd: "2026-07-15",
         cutoffDate: "2026-07-15",
         dueDate: "2026-08-28",
+        purchases: [],
         amount: 125.5,
+        purchasesAmount: 125.5,
+        installments: [],
+        installmentsAmount: 0,
+        installmentsPaidAmount: 0,
+        purchasesPaidAmount: 0,
         paidAmount: 0,
         remainingAmount: 125.5,
         status: "PENDING",
         payments: [],
       },
-      inProgressCycle: { periodStart: "2026-07-16", periodEnd: "2026-08-15", cutoffDate: "2026-08-15", amount: 75 },
+      inProgressCycle: { periodStart: "2026-07-16", periodEnd: "2026-08-15", cutoffDate: "2026-08-15", amount: 75, purchasesAmount: 75, installments: [], installmentsAmount: 0, installmentsPaidAmount: 0 },
+      debt: { totalDebt: 200.5, remainingInstallments: 0, paidInFull: false },
     },
   ],
 };
@@ -41,11 +52,32 @@ const storedStatement: CreditCardStoredStatementView = {
   periodEnd: "2026-07-15",
   cutoffDate: "2026-07-15",
   dueDate: "2026-08-28",
-  amount: 100_000,
+  purchases: [{ id: "m-1", description: "Mercado", amount: 100_000, occurredAt: "2026-07-01", paid: false }],
+  amount: 400_000,
+  purchasesAmount: 100_000,
+  installments: [{ id: "i-1", description: "Televisor", number: 2, installmentCount: 3, amount: 300_000, paid: false, paymentSource: null }],
+  installmentsAmount: 300_000,
+  installmentsPaidAmount: 0,
+  purchasesPaidAmount: 40_000,
   paidAmount: 40_000,
-  remainingAmount: 60_000,
+  remainingAmount: 360_000,
   status: "PARTIAL",
   payments: [{ id: "pay-1", amount: 40_000, paidAt: "2026-07-20", notes: "Abono" }],
+};
+
+const purchaseView: InstallmentPurchaseView = {
+  id: "ip-1",
+  creditCardId: "card-1",
+  description: "Televisor",
+  totalAmount: 1_000_000,
+  installmentCount: 3,
+  purchaseDate: "2026-12-20",
+  installmentsPaidBefore: 0,
+  paidCount: 0,
+  remainingCount: 3,
+  remainingAmount: 1_000_000,
+  nextInstallment: { number: 1, amount: 333_333, cutoffDate: "2027-01-06" },
+  installments: [{ id: "i-1", number: 1, amount: 333_333, cutoffDate: "2027-01-06", paidBeforeTracking: false, paidAt: null, paymentSource: null }],
 };
 
 const baseService = (overrides: Partial<CreditCardsHttpService> = {}): CreditCardsHttpService => ({
@@ -75,6 +107,22 @@ const baseService = (overrides: Partial<CreditCardsHttpService> = {}): CreditCar
   },
   async registerStatementPayment() {
     return storedStatement;
+  },
+  async registerInstallmentPurchase() {
+    return purchaseView;
+  },
+  async listInstallmentPurchases(_ownerId, creditCardId) {
+    return { creditCardId, purchases: [] };
+  },
+  async updateInstallmentPurchase() {
+    return purchaseView;
+  },
+  async deleteInstallmentPurchase() {},
+  async registerStatementItemPayment() {
+    return storedStatement;
+  },
+  async payOffInstallmentPurchase() {
+    return purchaseView;
   },
   ...overrides,
 });
@@ -399,4 +447,556 @@ test("an unexpected failure is not stored for the Idempotency-Key, so a retry ru
   } finally {
     server.close();
   }
+});
+
+const purchaseBody = { description: " Televisor ", totalAmount: 1_000_000, installmentCount: 3, purchaseDate: "2026-12-20" };
+
+test("installment purchases are registered with the parsed body (paid-before defaults to 0) and return 201 + view", async () => {
+  const calls: unknown[] = [];
+  const server = createTestServer(
+    baseService({
+      async registerInstallmentPurchase(ownerId, creditCardId, input) {
+        calls.push({ ownerId, creditCardId, input });
+        return purchaseView;
+      },
+    }),
+  );
+  try {
+    const response = await request(server, "/api/credit-cards/card-1/installment-purchases", { method: "POST", body: JSON.stringify(purchaseBody) });
+    assert.equal(response.status, 201);
+    assert.deepEqual(await response.json(), purchaseView);
+    assert.deepEqual(calls, [
+      { ownerId: "owner-1", creditCardId: "card-1", input: { description: "Televisor", totalAmount: 1_000_000, installmentCount: 3, purchaseDate: "2026-12-20", installmentsPaidBefore: 0 } },
+    ]);
+    await request(server, "/api/credit-cards/card-1/installment-purchases", { method: "POST", body: JSON.stringify({ ...purchaseBody, totalAmount: "1500.50", installmentCount: "3", installmentsPaidBefore: 2 }) });
+    assert.deepEqual((calls[1] as { input: unknown }).input, { description: "Televisor", totalAmount: 1500.5, installmentCount: 3, purchaseDate: "2026-12-20", installmentsPaidBefore: 2 });
+  } finally {
+    server.close();
+  }
+});
+
+test("invalid installment purchase bodies are rejected with 400 before reaching the service", async () => {
+  let calls = 0;
+  const server = createTestServer(baseService({ async registerInstallmentPurchase() { calls += 1; return purchaseView; } }));
+  const cases: Array<[unknown, string]> = [
+    [{ ...purchaseBody, description: " " }, "Descripción de la compra: valor obligatorio."],
+    [{ ...purchaseBody, totalAmount: 0 }, "El total de la compra debe ser mayor que cero y tener máximo dos decimales."],
+    [{ ...purchaseBody, totalAmount: 10.123 }, "El total de la compra debe ser mayor que cero y tener máximo dos decimales."],
+    [{ ...purchaseBody, totalAmount: "abc" }, "El total de la compra debe ser mayor que cero y tener máximo dos decimales."],
+    [{ ...purchaseBody, installmentCount: 2.5 }, "Las cuotas deben ser un número entero."],
+    [{ ...purchaseBody, installmentCount: undefined }, "Las cuotas deben ser un número entero."],
+    [{ ...purchaseBody, purchaseDate: "20/12/2026" }, "La fecha de compra debe ser una fecha válida en formato YYYY-MM-DD."],
+    [{ ...purchaseBody, installmentsPaidBefore: 1.5 }, "Las cuotas ya pagadas deben ser un número entero."],
+  ];
+  try {
+    for (const [body, message] of cases) {
+      const response = await request(server, "/api/credit-cards/card-1/installment-purchases", { method: "POST", body: JSON.stringify(body) });
+      assert.equal(response.status, 400, message);
+      assert.deepEqual(await response.json(), { message });
+    }
+    assert.equal(calls, 0);
+  } finally {
+    server.close();
+  }
+});
+
+test("installment purchase registration maps domain errors to 400 and 404", async () => {
+  let failure: Error = new CreditCardNotFoundError();
+  const server = createTestServer(baseService({ async registerInstallmentPurchase() { throw failure; } }));
+  const post = () => request(server, "/api/credit-cards/card-1/installment-purchases", { method: "POST", body: JSON.stringify(purchaseBody) });
+  try {
+    let response = await post();
+    assert.equal(response.status, 404);
+    assert.deepEqual(await response.json(), { message: "No se encontró Tarjeta de crédito." });
+    failure = new CreditCardValidationError("La tarjeta de crédito debe estar activa para registrar compras a cuotas.");
+    response = await post();
+    assert.equal(response.status, 400);
+    assert.deepEqual(await response.json(), { message: "La tarjeta de crédito debe estar activa para registrar compras a cuotas." });
+  } finally {
+    server.close();
+  }
+});
+
+test("a retried installment purchase with the same Idempotency-Key is registered once", async () => {
+  let registrations = 0;
+  const server = createTestServer(baseService({ async registerInstallmentPurchase() { registrations += 1; return purchaseView; } }), { idempotencyStore: createMemoryIdempotencyStore() });
+  const init = { method: "POST", headers: { "Idempotency-Key": "ip-key-1" }, body: JSON.stringify(purchaseBody) };
+  try {
+    const first = await request(server, "/api/credit-cards/card-1/installment-purchases", init);
+    const second = await request(server, "/api/credit-cards/card-1/installment-purchases", init);
+    assert.equal(first.status, 201);
+    assert.equal(second.status, 201);
+    assert.deepEqual(await second.json(), await first.json());
+    assert.equal(registrations, 1);
+  } finally {
+    server.close();
+  }
+});
+
+test("an unexpected installment registration failure is not stored for the key and returns 500", async () => {
+  let attempts = 0;
+  const server = createTestServer(
+    baseService({
+      async registerInstallmentPurchase() {
+        attempts += 1;
+        if (attempts === 1) throw new Error("connection reset by peer");
+        return purchaseView;
+      },
+    }),
+    { idempotencyStore: createMemoryIdempotencyStore() },
+  );
+  const init = { method: "POST", headers: { "Idempotency-Key": "ip-key-2" }, body: JSON.stringify(purchaseBody) };
+  try {
+    const failed = await request(server, "/api/credit-cards/card-1/installment-purchases", init);
+    assert.equal(failed.status, 500);
+    assert.deepEqual(await failed.json(), { message: "No se pudo registrar la compra a cuotas. Intentá de nuevo." });
+    const retried = await request(server, "/api/credit-cards/card-1/installment-purchases", init);
+    assert.equal(retried.status, 201);
+    assert.equal(attempts, 2);
+  } finally {
+    server.close();
+  }
+});
+
+test("installment purchases are listed per owned card and unknown cards are 404", async () => {
+  const calls: unknown[] = [];
+  let fail = false;
+  const server = createTestServer(
+    baseService({
+      async listInstallmentPurchases(ownerId, creditCardId) {
+        calls.push({ ownerId, creditCardId });
+        if (fail) throw new CreditCardNotFoundError();
+        return { creditCardId, purchases: [purchaseView] };
+      },
+    }),
+  );
+  try {
+    const response = await request(server, "/api/credit-cards/card-1/installment-purchases");
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), { creditCardId: "card-1", purchases: [purchaseView] });
+    assert.deepEqual(calls, [{ ownerId: "owner-1", creditCardId: "card-1" }]);
+    fail = true;
+    const missing = await request(server, "/api/credit-cards/nope/installment-purchases");
+    assert.equal(missing.status, 404);
+    assert.deepEqual(await missing.json(), { message: "No se encontró Tarjeta de crédito." });
+  } finally {
+    server.close();
+  }
+});
+
+test("installment purchases are updated and deleted through their own path, not swallowed by /credit-cards/:id", async () => {
+  const calls: unknown[] = [];
+  const server = createTestServer(
+    baseService({
+      async updateInstallmentPurchase(ownerId, purchaseId, input) {
+        calls.push({ update: { ownerId, purchaseId, input } });
+        return purchaseView;
+      },
+      async deleteInstallmentPurchase(ownerId, purchaseId) {
+        calls.push({ delete: { ownerId, purchaseId } });
+      },
+    }),
+  );
+  try {
+    const patched = await request(server, "/api/credit-cards/installment-purchases/ip-1", { method: "PATCH", body: JSON.stringify({ ...purchaseBody, installmentsPaidBefore: 1 }) });
+    assert.equal(patched.status, 200);
+    assert.deepEqual(await patched.json(), purchaseView);
+    const deleted = await request(server, "/api/credit-cards/installment-purchases/ip-1", { method: "DELETE" });
+    assert.equal(deleted.status, 204);
+    assert.equal(await deleted.text(), "");
+    assert.deepEqual(calls, [
+      { update: { ownerId: "owner-1", purchaseId: "ip-1", input: { description: "Televisor", totalAmount: 1_000_000, installmentCount: 3, purchaseDate: "2026-12-20", installmentsPaidBefore: 1 } } },
+      { delete: { ownerId: "owner-1", purchaseId: "ip-1" } },
+    ]);
+    const invalid = await request(server, "/api/credit-cards/installment-purchases/ip-1", { method: "PATCH", body: JSON.stringify({ ...purchaseBody, totalAmount: -1 }) });
+    assert.equal(invalid.status, 400);
+    assert.equal(calls.length, 2);
+  } finally {
+    server.close();
+  }
+});
+
+test("installment purchase update and delete map 404 and 409", async () => {
+  let failure: Error = new InstallmentPurchaseNotFoundError();
+  const server = createTestServer(
+    baseService({
+      async updateInstallmentPurchase() { throw failure; },
+      async deleteInstallmentPurchase() { throw failure; },
+    }),
+  );
+  const patch = () => request(server, "/api/credit-cards/installment-purchases/ip-1", { method: "PATCH", body: JSON.stringify(purchaseBody) });
+  const del = () => request(server, "/api/credit-cards/installment-purchases/ip-1", { method: "DELETE" });
+  try {
+    for (const call of [patch, del]) {
+      failure = new InstallmentPurchaseNotFoundError();
+      let response = await call();
+      assert.equal(response.status, 404);
+      assert.deepEqual(await response.json(), { message: "No se encontró la compra a cuotas." });
+      failure = new InstallmentPurchaseLockedError();
+      response = await call();
+      assert.equal(response.status, 409);
+      assert.deepEqual(await response.json(), { message: "La compra ya tiene cuotas pagadas en la app; no se puede editar ni borrar." });
+    }
+  } finally {
+    server.close();
+  }
+});
+
+const itemPaymentBody = {
+  paidAt: "2026-12-20",
+  purchaseMovementIds: ["m-1"],
+  installments: [
+    { installmentId: "i-1", source: { type: "CURRENT_MONTH", subcategoryId: "sub-1" } },
+    { installmentId: "i-2", source: { type: "POCKET", pocketId: "pocket-1" } },
+    { installmentId: "i-3", source: { type: "EXTERNAL", ignored: "x" } },
+  ],
+};
+const itemPaymentPath = "/api/credit-cards/statements/st-1/item-payments";
+
+test("item payments parse the body and answer with the updated statement", async () => {
+  const calls: unknown[] = [];
+  const server = createTestServer(
+    baseService({
+      async registerStatementItemPayment(ownerId, statementId, input) {
+        calls.push({ ownerId, statementId, input });
+        return storedStatement;
+      },
+    }),
+  );
+
+  try {
+    const response = await request(server, itemPaymentPath, { method: "POST", body: JSON.stringify(itemPaymentBody) });
+    assert.equal(response.status, 201);
+    assert.deepEqual(await response.json(), storedStatement);
+    assert.deepEqual(calls, [
+      {
+        ownerId: "owner-1",
+        statementId: "st-1",
+        input: {
+          paidAt: "2026-12-20",
+          purchaseMovementIds: ["m-1"],
+          installments: [
+            { installmentId: "i-1", source: { type: "CURRENT_MONTH", subcategoryId: "sub-1" } },
+            { installmentId: "i-2", source: { type: "POCKET", pocketId: "pocket-1" } },
+            { installmentId: "i-3", source: { type: "EXTERNAL" } },
+          ],
+        },
+      },
+    ]);
+
+    const onlyInstallments = await request(server, itemPaymentPath, { method: "POST", body: JSON.stringify({ paidAt: "2026-12-20", installments: [{ installmentId: "i-1", source: { type: "EXTERNAL" } }] }) });
+    assert.equal(onlyInstallments.status, 201);
+    assert.deepEqual((calls[1] as { input: unknown }).input, { paidAt: "2026-12-20", purchaseMovementIds: [], installments: [{ installmentId: "i-1", source: { type: "EXTERNAL" } }] });
+  } finally {
+    server.close();
+  }
+});
+
+test("invalid item payments are rejected with 400 before reaching the service", async () => {
+  let called = false;
+  const server = createTestServer(baseService({ async registerStatementItemPayment() { called = true; return storedStatement; } }));
+  const item = (source: unknown) => ({ paidAt: "2026-12-20", installments: [{ installmentId: "i-1", source }] });
+  const cases: Array<[unknown, string]> = [
+    [{ paidAt: "2026-12-20" }, "Selecciona al menos una compra o una cuota para pagar."],
+    [{ paidAt: "2026-12-20", purchaseMovementIds: [], installments: [] }, "Selecciona al menos una compra o una cuota para pagar."],
+    [{ purchaseMovementIds: ["m-1"] }, "La fecha del pago debe ser una fecha válida en formato YYYY-MM-DD."],
+    [{ paidAt: "2026-02-30", purchaseMovementIds: ["m-1"] }, "La fecha del pago debe ser una fecha válida en formato YYYY-MM-DD."],
+    [{ paidAt: "2026-12-20", purchaseMovementIds: "m-1" }, "Las compras a pagar deben ser una lista de identificadores."],
+    [{ paidAt: "2026-12-20", purchaseMovementIds: [""] }, "Las compras a pagar deben ser una lista de identificadores."],
+    [{ paidAt: "2026-12-20", installments: "i-1" }, "Las cuotas a pagar deben ser una lista."],
+    [{ paidAt: "2026-12-20", installments: [{ source: { type: "EXTERNAL" } }] }, "Cuota a pagar: valor obligatorio."],
+    [item(undefined), "La fuente de pago debe ser CURRENT_MONTH, POCKET o EXTERNAL."],
+    [item({ type: "CARD" }), "La fuente de pago debe ser CURRENT_MONTH, POCKET o EXTERNAL."],
+    [item({ type: "CURRENT_MONTH" }), "Subcategoría del mes: valor obligatorio."],
+    [item({ type: "POCKET", pocketId: "  " }), "Bolsillo: valor obligatorio."],
+    [{ paidAt: "2026-12-20", purchaseMovementIds: ["m-1", "m-1"] }, "Hay compras repetidas en el pago."],
+    [{ paidAt: "2026-12-20", installments: [{ installmentId: "i-1", source: { type: "EXTERNAL" } }, { installmentId: "i-1", source: { type: "EXTERNAL" } }] }, "Hay cuotas repetidas en el pago."],
+  ];
+
+  try {
+    for (const [body, message] of cases) {
+      const response = await request(server, itemPaymentPath, { method: "POST", body: JSON.stringify(body) });
+      assert.equal(response.status, 400, message);
+      assert.deepEqual(await response.json(), { message });
+    }
+    assert.equal(called, false);
+  } finally {
+    server.close();
+  }
+});
+
+test("item payment errors keep their status and Spanish message", async () => {
+  let failure: Error = new CreditCardStatementNotFoundError();
+  const server = createTestServer(baseService({ async registerStatementItemPayment() { throw failure; } }));
+  const cases: Array<[Error, number, string]> = [
+    [new CreditCardStatementNotFoundError(), 404, "No se encontró el extracto de la tarjeta."],
+    [new CreditCardValidationError("La cuota seleccionada no pertenece a este extracto."), 400, "La cuota seleccionada no pertenece a este extracto."],
+    [new InstallmentPaymentConflictError("La cuota seleccionada ya está pagada."), 409, "La cuota seleccionada ya está pagada."],
+    [new InstallmentPaymentConflictError("Las cuotas de este extracto se cobran completas: incluí todas las cuotas pendientes del corte."), 409, "Las cuotas de este extracto se cobran completas: incluí todas las cuotas pendientes del corte."],
+    [new CreditCardStatementPaymentError("El pago supera el saldo pendiente de compras del extracto."), 409, "El pago supera el saldo pendiente de compras del extracto."],
+    [new InstallmentFundingError(409, "Fondos insuficientes para este retiro del bolsillo."), 409, "Fondos insuficientes para este retiro del bolsillo."],
+    [new InstallmentFundingError(409, "Los meses cerrados no se pueden modificar."), 409, "Los meses cerrados no se pueden modificar."],
+    [new InstallmentFundingError(400, "La fecha del gasto debe estar dentro del mes vinculado."), 400, "La fecha del gasto debe estar dentro del mes vinculado."],
+    [new InstallmentFundingError(404, "No se encontró la subcategoría en este mes."), 404, "No se encontró la subcategoría en este mes."],
+  ];
+
+  try {
+    for (const [error, status, message] of cases) {
+      failure = error;
+      const response = await request(server, itemPaymentPath, { method: "POST", body: JSON.stringify(itemPaymentBody) });
+      assert.equal(response.status, status, message);
+      assert.deepEqual(await response.json(), { message });
+    }
+  } finally {
+    server.close();
+  }
+});
+
+test("a retried item payment with the same Idempotency-Key is stored once and an unexpected failure is retryable", async () => {
+  let registrations = 0;
+  let failNext = true;
+  const server = createTestServer(
+    baseService({
+      async registerStatementItemPayment() {
+        registrations += 1;
+        if (failNext) {
+          failNext = false;
+          throw new Error("connection lost");
+        }
+        return storedStatement;
+      },
+    }),
+    { idempotencyStore: createMemoryIdempotencyStore() },
+  );
+  const init = { method: "POST", headers: { "Idempotency-Key": "item-key-1" }, body: JSON.stringify(itemPaymentBody) };
+
+  try {
+    const failed = await request(server, itemPaymentPath, init);
+    assert.equal(failed.status, 500);
+    assert.deepEqual(await failed.json(), { message: "No se pudo registrar el pago. Intentá de nuevo." });
+    const first = await request(server, itemPaymentPath, init);
+    const second = await request(server, itemPaymentPath, init);
+    assert.equal(first.status, 201);
+    assert.equal(second.status, 201);
+    assert.deepEqual(await second.json(), await first.json());
+    assert.equal(registrations, 2);
+  } finally {
+    server.close();
+  }
+});
+
+test("the incomplete-installments 409 is stored for the Idempotency-Key and replayed without running again", async () => {
+  const message = "Las cuotas de este extracto se cobran completas: incluí todas las cuotas pendientes del corte.";
+  let registrations = 0;
+  const server = createTestServer(
+    baseService({ async registerStatementItemPayment() { registrations += 1; throw new InstallmentPaymentConflictError(message); } }),
+    { idempotencyStore: createMemoryIdempotencyStore() },
+  );
+  const init = { method: "POST", headers: { "Idempotency-Key": "item-key-409" }, body: JSON.stringify({ paidAt: "2026-12-20", purchaseMovementIds: ["m-1"] }) };
+  try {
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const response = await request(server, itemPaymentPath, init);
+      assert.equal(response.status, 409);
+      assert.deepEqual(await response.json(), { message });
+    }
+    assert.equal(registrations, 1);
+  } finally {
+    server.close();
+  }
+});
+
+const payoffPath = "/api/credit-cards/installment-purchases/ip-1/payoff";
+
+test("paying off a purchase parses the source and answers with the purchase", async () => {
+  const calls: unknown[] = [];
+  const server = createTestServer(
+    baseService({
+      async payOffInstallmentPurchase(ownerId, purchaseId, input) {
+        calls.push({ ownerId, purchaseId, input });
+        return purchaseView;
+      },
+    }),
+  );
+
+  try {
+    const response = await request(server, payoffPath, { method: "POST", body: JSON.stringify({ paidAt: "2026-12-20", source: { type: "POCKET", pocketId: "pocket-1" } }) });
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), purchaseView);
+    assert.deepEqual(calls, [{ ownerId: "owner-1", purchaseId: "ip-1", input: { paidAt: "2026-12-20", source: { type: "POCKET", pocketId: "pocket-1" } } }]);
+  } finally {
+    server.close();
+  }
+});
+
+test("invalid pay-offs are rejected with 400 and domain errors keep their status", async () => {
+  let failure: Error | null = null;
+  let called = 0;
+  const server = createTestServer(baseService({ async payOffInstallmentPurchase() { called += 1; if (failure) throw failure; return purchaseView; } }));
+  const post = (body: unknown) => request(server, payoffPath, { method: "POST", body: JSON.stringify(body) });
+
+  try {
+    const invalid: Array<[unknown, string]> = [
+      [{ source: { type: "EXTERNAL" } }, "La fecha del pago debe ser una fecha válida en formato YYYY-MM-DD."],
+      [{ paidAt: "2026-12-20" }, "La fuente de pago debe ser CURRENT_MONTH, POCKET o EXTERNAL."],
+      [{ paidAt: "2026-12-20", source: { type: "CURRENT_MONTH" } }, "Subcategoría del mes: valor obligatorio."],
+    ];
+    for (const [body, message] of invalid) {
+      const response = await post(body);
+      assert.equal(response.status, 400);
+      assert.deepEqual(await response.json(), { message });
+    }
+    assert.equal(called, 0);
+
+    const valid = { paidAt: "2026-12-20", source: { type: "EXTERNAL" } };
+    const cases: Array<[Error, number, string]> = [
+      [new InstallmentPurchaseNotFoundError(), 404, "No se encontró la compra a cuotas."],
+      [new InstallmentPaymentConflictError("La compra no tiene cuotas pendientes por pagar."), 409, "La compra no tiene cuotas pendientes por pagar."],
+      [new InstallmentFundingError(409, "Fondos insuficientes para este retiro del bolsillo."), 409, "Fondos insuficientes para este retiro del bolsillo."],
+      [new InstallmentFundingError(404, "No se encontró Bolsillo de origen."), 404, "No se encontró Bolsillo de origen."],
+    ];
+    for (const [error, status, message] of cases) {
+      failure = error;
+      const response = await post(valid);
+      assert.equal(response.status, status);
+      assert.deepEqual(await response.json(), { message });
+    }
+  } finally {
+    server.close();
+  }
+});
+
+test("a retried pay-off with the same Idempotency-Key is stored once", async () => {
+  let payoffs = 0;
+  const server = createTestServer(baseService({ async payOffInstallmentPurchase() { payoffs += 1; return purchaseView; } }), { idempotencyStore: createMemoryIdempotencyStore() });
+  const init = { method: "POST", headers: { "Idempotency-Key": "payoff-key-1" }, body: JSON.stringify({ paidAt: "2026-12-20", source: { type: "EXTERNAL" } }) };
+
+  try {
+    const first = await request(server, payoffPath, init);
+    const second = await request(server, payoffPath, init);
+    assert.equal(first.status, 200);
+    assert.equal(second.status, 200);
+    assert.deepEqual(await second.json(), await first.json());
+    assert.equal(payoffs, 1);
+  } finally {
+    server.close();
+  }
+});
+
+test("funding errors are answered but not stored for the Idempotency-Key: a retry after fixing the state runs again (item payments)", async () => {
+  const failures = [new InstallmentFundingError(409, "No hay un mes activo para registrar el pago de la cuota."), new InstallmentFundingError(409, "Fondos insuficientes para este retiro del bolsillo."), new InstallmentFundingError(400, "La fecha del gasto debe estar dentro del mes vinculado.")];
+  let attempts = 0;
+  const server = createTestServer(
+    baseService({
+      async registerStatementItemPayment() {
+        const failure = failures[attempts];
+        attempts += 1;
+        if (failure) throw failure;
+        return storedStatement;
+      },
+    }),
+    { idempotencyStore: createMemoryIdempotencyStore() },
+  );
+  const init = { method: "POST", headers: { "Idempotency-Key": "item-key-funding" }, body: JSON.stringify(itemPaymentBody) };
+
+  try {
+    for (const failure of failures) {
+      const response = await request(server, itemPaymentPath, init);
+      assert.equal(response.status, failure.statusCode);
+      assert.deepEqual(await response.json(), { message: failure.message });
+    }
+    const fixed = await request(server, itemPaymentPath, init);
+    const replay = await request(server, itemPaymentPath, init);
+    assert.equal(fixed.status, 201);
+    assert.equal(replay.status, 201);
+    assert.equal(attempts, 4);
+  } finally {
+    server.close();
+  }
+});
+
+test("validation and ownership answers stay stored for the Idempotency-Key (item payments and pay-offs)", async () => {
+  let itemCalls = 0;
+  let payoffCalls = 0;
+  const server = createTestServer(
+    baseService({
+      async registerStatementItemPayment() { itemCalls += 1; throw new CreditCardValidationError("La cuota seleccionada no pertenece a este extracto."); },
+      async payOffInstallmentPurchase() { payoffCalls += 1; throw new InstallmentPaymentConflictError("La compra no tiene cuotas pendientes por pagar."); },
+    }),
+    { idempotencyStore: createMemoryIdempotencyStore() },
+  );
+
+  try {
+    const itemInit = { method: "POST", headers: { "Idempotency-Key": "item-key-validation" }, body: JSON.stringify(itemPaymentBody) };
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const response = await request(server, itemPaymentPath, itemInit);
+      assert.equal(response.status, 400);
+      assert.deepEqual(await response.json(), { message: "La cuota seleccionada no pertenece a este extracto." });
+    }
+    const payoffInit = { method: "POST", headers: { "Idempotency-Key": "payoff-key-conflict" }, body: JSON.stringify({ paidAt: "2026-12-20", source: { type: "EXTERNAL" } }) };
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const response = await request(server, payoffPath, payoffInit);
+      assert.equal(response.status, 409);
+      assert.deepEqual(await response.json(), { message: "La compra no tiene cuotas pendientes por pagar." });
+    }
+    assert.deepEqual([itemCalls, payoffCalls], [1, 1]);
+  } finally {
+    server.close();
+  }
+});
+
+test("funding errors are answered but not stored for the Idempotency-Key: a retry runs again (pay-off)", async () => {
+  let attempts = 0;
+  const server = createTestServer(
+    baseService({
+      async payOffInstallmentPurchase() {
+        attempts += 1;
+        if (attempts === 1) throw new InstallmentFundingError(409, "Fondos insuficientes para este retiro del bolsillo.");
+        return purchaseView;
+      },
+    }),
+    { idempotencyStore: createMemoryIdempotencyStore() },
+  );
+  const init = { method: "POST", headers: { "Idempotency-Key": "payoff-key-funding" }, body: JSON.stringify({ paidAt: "2026-12-20", source: { type: "POCKET", pocketId: "pocket-1" } }) };
+
+  try {
+    const rejected = await request(server, payoffPath, init);
+    assert.equal(rejected.status, 409);
+    assert.deepEqual(await rejected.json(), { message: "Fondos insuficientes para este retiro del bolsillo." });
+    const retried = await request(server, payoffPath, init);
+    assert.equal(retried.status, 200);
+    assert.equal(attempts, 2);
+  } finally {
+    server.close();
+  }
+});
+
+test("unexpected failures of item payments, pay-offs and installment purchases are logged with their scope before answering 500", async () => {
+  const boom = new Error("connection lost");
+  const server = createTestServer(
+    baseService({
+      async registerStatementItemPayment() { throw boom; },
+      async payOffInstallmentPurchase() { throw boom; },
+      async registerInstallmentPurchase() { throw boom; },
+    }),
+  );
+  const logged: unknown[][] = [];
+  const original = console.error;
+  console.error = (...args: unknown[]) => { logged.push(args); };
+
+  try {
+    const responses = [
+      await request(server, itemPaymentPath, { method: "POST", body: JSON.stringify(itemPaymentBody) }),
+      await request(server, payoffPath, { method: "POST", body: JSON.stringify({ paidAt: "2026-12-20", source: { type: "EXTERNAL" } }) }),
+      await request(server, "/api/credit-cards/card-1/installment-purchases", { method: "POST", body: JSON.stringify(purchaseBody) }),
+    ];
+    assert.deepEqual(responses.map((response) => response.status), [500, 500, 500]);
+  } finally {
+    console.error = original;
+    server.close();
+  }
+  assert.deepEqual(logged, [
+    ["[credit-cards] POST /credit-cards/statements/:id/item-payments failed", boom],
+    ["[credit-cards] POST /credit-cards/installment-purchases/:id/payoff failed", boom],
+    ["[credit-cards] POST /credit-cards/:id/installment-purchases failed", boom],
+  ]);
 });

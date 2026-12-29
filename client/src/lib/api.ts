@@ -11,6 +11,11 @@ import type {
   CreditCardStatementSummaryListView,
   CreditCardStoredStatementView,
   CreditCardView,
+  InstallmentPurchaseInput,
+  InstallmentPurchaseListView,
+  InstallmentPurchaseView,
+  PayOffInstallmentPurchaseInput,
+  RegisterCreditCardItemPaymentInput,
   RegisterCreditCardStatementPaymentInput,
   CreateMonthCategoryInput,
   CreateMonthSubcategoryInput,
@@ -153,6 +158,50 @@ export const api = {
       body: JSON.stringify(input),
     });
     return readJson<CreditCardStoredStatementView>(response);
+  },
+  async registerCreditCardItemPayment(
+    statementId: string,
+    input: RegisterCreditCardItemPaymentInput,
+    options: IdempotencyOptions = {},
+  ): Promise<CreditCardStoredStatementView> {
+    const response = await fetch(`/api/credit-cards/statements/${statementId}/item-payments`, {
+      method: "POST",
+      headers: jsonHeaders(options),
+      body: JSON.stringify(input),
+    });
+    return readJson<CreditCardStoredStatementView>(response);
+  },
+  async getInstallmentPurchases(creditCardId: string): Promise<InstallmentPurchaseListView> {
+    const response = await fetch(`/api/credit-cards/${creditCardId}/installment-purchases`);
+    return readJson<InstallmentPurchaseListView>(response);
+  },
+  async createInstallmentPurchase(creditCardId: string, input: InstallmentPurchaseInput, options: IdempotencyOptions = {}): Promise<InstallmentPurchaseView> {
+    const response = await fetch(`/api/credit-cards/${creditCardId}/installment-purchases`, {
+      method: "POST",
+      headers: jsonHeaders(options),
+      body: JSON.stringify(input),
+    });
+    return readJson<InstallmentPurchaseView>(response);
+  },
+  async updateInstallmentPurchase(purchaseId: string, input: InstallmentPurchaseInput): Promise<InstallmentPurchaseView> {
+    const response = await fetch(`/api/credit-cards/installment-purchases/${purchaseId}`, {
+      method: "PATCH",
+      headers: jsonHeaders(),
+      body: JSON.stringify(input),
+    });
+    return readJson<InstallmentPurchaseView>(response);
+  },
+  async deleteInstallmentPurchase(purchaseId: string): Promise<void> {
+    const response = await fetch(`/api/credit-cards/installment-purchases/${purchaseId}`, { method: "DELETE" });
+    if (!response.ok) await readJson<unknown>(response);
+  },
+  async payOffInstallmentPurchase(purchaseId: string, input: PayOffInstallmentPurchaseInput, options: IdempotencyOptions = {}): Promise<InstallmentPurchaseView> {
+    const response = await fetch(`/api/credit-cards/installment-purchases/${purchaseId}/payoff`, {
+      method: "POST",
+      headers: jsonHeaders(options),
+      body: JSON.stringify(input),
+    });
+    return readJson<InstallmentPurchaseView>(response);
   },
   async createCreditCard(input: CreateCreditCardInput): Promise<CreditCardView> {
     const response = await fetch("/api/credit-cards", {

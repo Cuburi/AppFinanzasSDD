@@ -27,6 +27,7 @@ const apiMock = vi.hoisted(() => ({
   depositToPocket: vi.fn(),
   withdrawCash: vi.fn(),
   getExpenseHistory: vi.fn(),
+  createInstallmentPurchase: vi.fn(),
 }));
 
 const ledgerEntry = (entryKey: string, eventType: string, description: string | null, occurredAt = "2026-05-12") => ({
@@ -752,6 +753,103 @@ describe("ActiveMonthPage", () => {
         creditCardId: "card-1",
       }),
     );
+  });
+
+  describe("installments field (S15)", () => {
+    const openForm = async () => {
+      const user = userEvent.setup();
+      render(<ActiveMonthPage />);
+      const form = (await screen.findByRole("button", { name: "Registrar gasto" })).closest("form");
+      if (!form) throw new Error("Missing expense form.");
+      return { user, form };
+    };
+
+    it("shows Cuotas (default 1) only when a card is selected", async () => {
+      const { user, form } = await openForm();
+
+      expect(within(form).queryByLabelText("Cuotas")).not.toBeInTheDocument();
+      await user.selectOptions(within(form).getByLabelText("Tarjeta de crédito (opcional)"), "card-1");
+      expect(within(form).getByLabelText("Cuotas")).toHaveValue(1);
+      await user.selectOptions(within(form).getByLabelText("Tarjeta de crédito (opcional)"), "");
+      expect(within(form).queryByLabelText("Cuotas")).not.toBeInTheDocument();
+    });
+
+    it("records the expense exactly as today with 1 installment", async () => {
+      const { user, form } = await openForm();
+
+      await user.selectOptions(within(form).getByLabelText("Categoría del gasto"), "cat-income");
+      await user.selectOptions(within(form).getByLabelText("Subcategoría del gasto"), "sub-bonus");
+      await user.type(within(form).getByLabelText("Monto", { selector: "input" }), "35");
+      fireEvent.change(within(form).getByLabelText("Fecha del gasto"), { target: { value: "2026-05-15" } });
+      await user.selectOptions(within(form).getByLabelText("Tarjeta de crédito (opcional)"), "card-1");
+      await user.click(within(form).getByRole("button", { name: "Registrar gasto" }));
+
+      await waitFor(() => expect(apiMock.recordExpense).toHaveBeenCalledWith(expect.objectContaining({ amount: 35, creditCardId: "card-1", paymentMethod: "NON_CASH" })));
+      expect(apiMock.createInstallmentPurchase).not.toHaveBeenCalled();
+    });
+
+    it("registers an installment purchase with 2+ installments instead of an expense and explains it", async () => {
+      apiMock.createInstallmentPurchase.mockResolvedValue({ id: "ip-1" });
+      const { user, form } = await openForm();
+
+      await user.type(within(form).getByLabelText("Monto", { selector: "input" }), "1200000");
+      fireEvent.change(within(form).getByLabelText("Fecha del gasto"), { target: { value: "2026-05-15" } });
+      await user.selectOptions(within(form).getByLabelText("Tarjeta de crédito (opcional)"), "card-1");
+      await user.type(within(form).getByLabelText(/Descripción/), "Celular");
+      await user.clear(within(form).getByLabelText("Cuotas"));
+      await user.type(within(form).getByLabelText("Cuotas"), "12");
+      await user.click(within(form).getByRole("button", { name: "Registrar gasto" }));
+
+      await waitFor(() =>
+        expect(apiMock.createInstallmentPurchase).toHaveBeenCalledWith(
+          "card-1",
+          { description: "Celular", totalAmount: 1_200_000, installmentCount: 12, purchaseDate: "2026-05-15" },
+          { idempotencyKey: expect.any(String) },
+        ),
+      );
+      expect(apiMock.recordExpense).not.toHaveBeenCalled();
+      expect(await screen.findByText("Compra a cuotas registrada. No reduce el Disponible de este mes: cada cuota se descuenta cuando la pagues. Mirá el avance y pagá las cuotas en Tarjetas de crédito, sección «Compras a cuotas».")).toBeInTheDocument();
+      expect(within(form).queryByLabelText("Cuotas")).not.toBeInTheDocument();
+    });
+
+    it("asks for a description and valid installment count before calling the API", async () => {
+      const { user, form } = await openForm();
+
+      await user.type(within(form).getByLabelText("Monto", { selector: "input" }), "1000");
+      await user.selectOptions(within(form).getByLabelText("Tarjeta de crédito (opcional)"), "card-1");
+      await user.clear(within(form).getByLabelText("Cuotas"));
+      await user.type(within(form).getByLabelText("Cuotas"), "3");
+      await user.click(within(form).getByRole("button", { name: "Registrar gasto" }));
+
+      expect(await screen.findByText("Escribí una descripción para registrar la compra a cuotas.")).toBeInTheDocument();
+      expect(apiMock.createInstallmentPurchase).not.toHaveBeenCalled();
+      expect(apiMock.recordExpense).not.toHaveBeenCalled();
+
+      await user.type(within(form).getByLabelText(/Descripción/), "Nevera");
+      await user.clear(within(form).getByLabelText("Cuotas"));
+      await user.type(within(form).getByLabelText("Cuotas"), "121");
+      await user.click(within(form).getByRole("button", { name: "Registrar gasto" }));
+      expect(await screen.findByText("Las cuotas deben ser un número entero entre 1 y 120.")).toBeInTheDocument();
+      expect(apiMock.createInstallmentPurchase).not.toHaveBeenCalled();
+    });
+
+    it("shows the server error and reuses the Idempotency-Key when retrying the same purchase", async () => {
+      apiMock.createInstallmentPurchase.mockRejectedValueOnce(new Error("La tarjeta está inactiva.")).mockResolvedValueOnce({ id: "ip-1" });
+      const { user, form } = await openForm();
+
+      await user.type(within(form).getByLabelText("Monto", { selector: "input" }), "900000");
+      await user.selectOptions(within(form).getByLabelText("Tarjeta de crédito (opcional)"), "card-1");
+      await user.type(within(form).getByLabelText(/Descripción/), "TV");
+      await user.clear(within(form).getByLabelText("Cuotas"));
+      await user.type(within(form).getByLabelText("Cuotas"), "3");
+      await user.click(within(form).getByRole("button", { name: "Registrar gasto" }));
+      expect(await screen.findByText("La tarjeta está inactiva.")).toBeInTheDocument();
+
+      await user.click(within(form).getByRole("button", { name: "Registrar gasto" }));
+      await waitFor(() => expect(apiMock.createInstallmentPurchase).toHaveBeenCalledTimes(2));
+      const [first, retry] = apiMock.createInstallmentPurchase.mock.calls;
+      expect(retry[2].idempotencyKey).toBe(first[2].idempotencyKey);
+    });
   });
 
   it("clears the selected credit card when recording a cash expense", async () => {

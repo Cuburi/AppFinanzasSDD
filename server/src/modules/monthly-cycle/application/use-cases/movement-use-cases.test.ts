@@ -52,7 +52,8 @@ const month = {
 
 const createMovementPorts = (period = { year: 2026, month: 5 }) => {
   const calls: unknown[] = [], created: unknown[] = [], updated: { occurredAt: Date }[] = [];
-  let storedExpense = { id: "expense-1", type: MovementType.EXPENSE, monthId: month.id, occurredAt: new Date("2026-05-10T00:00:00.000Z") };
+  let storedExpense: { id: string; type: MovementType; monthId: string; occurredAt: Date; amount?: Prisma.Decimal; creditCardId?: string | null } = { id: "expense-1", type: MovementType.EXPENSE, monthId: month.id, occurredAt: new Date("2026-05-10T00:00:00.000Z"), amount: amount(75), creditCardId: null };
+  let links = { paidInCardStatement: false, fundedCardInstallments: false };
   let lockCalls = 0;
   const txPorts = {
     months: {
@@ -70,6 +71,9 @@ const createMovementPorts = (period = { year: 2026, month: 5 }) => {
       async findById(movementId: string) {
         calls.push(["tx.movements.findById", movementId]);
         return { ...storedExpense, id: movementId };
+      },
+      async findPaymentLinks() {
+        return links;
       },
       async create(args: { type: MovementType; amount: Prisma.Decimal; targetPocketId?: string | null; creditCardId?: string | null }) {
         created.push(args); calls.push(["tx.movements.create", args.type, args.amount.toString(), args.targetPocketId ?? null, args.creditCardId ?? null]);
@@ -119,7 +123,7 @@ const createMovementPorts = (period = { year: 2026, month: 5 }) => {
     },
   } as unknown as MonthlyCyclePorts;
 
-  return { calls, created, updated, ports, setStoredExpense: (expense: typeof storedExpense) => { storedExpense = expense; }, getLockCalls: () => lockCalls };
+  return { calls, created, updated, ports, setLinks: (value: typeof links) => { links = value; }, setStoredExpense: (expense: typeof storedExpense) => { storedExpense = expense; }, getLockCalls: () => lockCalls };
 };
 
 test("movement mutations lock the owning month before evaluating mutable state", async () => {
@@ -554,4 +558,65 @@ test("strict pocket deposits validate and compare the normalized currency amount
     month.categories[0]!.subcategories[0]!.plannedAmount = amount(250);
     month.movements.splice(0, month.movements.length);
   }
+});
+
+const PAID_PURCHASE_DELETE = "Esta compra ya se pagó en un extracto de la tarjeta; no se puede borrar.";
+const PAID_PURCHASE_EDIT = "Esta compra ya se pagó en un extracto de la tarjeta; no se puede cambiar el monto, la fecha ni la tarjeta.";
+const FUNDING_BLOCKED = "Este movimiento pagó cuotas de una tarjeta de crédito; no se puede borrar ni cambiar el monto o la fecha.";
+
+const sameAsStored = { monthId: "month-1", expenseId: "expense-1", sourceSubcategoryId: "sub-market", amount: 75, occurredAt: "2026-05-10", paymentMethod: PaymentMethod.NON_CASH };
+
+test("deleteExpense answers 409 for an expense covered by a card statement payment and deletes nothing", async () => {
+  const { calls, ports, setLinks } = createMovementPorts();
+  setLinks({ paidInCardStatement: true, fundedCardInstallments: false });
+
+  await assert.rejects(() => createMovementUseCases(ports).deleteExpense("month-1", "expense-1"), { statusCode: 409, message: PAID_PURCHASE_DELETE });
+  assert.equal(calls.some((call) => Array.isArray(call) && call[0] === "tx.movements.delete"), false);
+});
+
+test("updateExpense blocks amount, date and card changes of a paid card purchase but allows description and subcategory", async () => {
+  const { updated, ports, setLinks } = createMovementPorts();
+  setLinks({ paidInCardStatement: true, fundedCardInstallments: false });
+  const useCases = createMovementUseCases(ports);
+
+  for (const change of [{ amount: 80 }, { occurredAt: "2026-05-11" }, { creditCardId: "card-1" }]) {
+    await assert.rejects(() => useCases.updateExpense({ ...sameAsStored, ...change }), { statusCode: 409, message: PAID_PURCHASE_EDIT });
+  }
+  assert.deepEqual(updated, []);
+
+  await useCases.updateExpense({ ...sameAsStored, description: "Renamed", sourceSubcategoryId: null });
+  assert.equal(updated.length, 1);
+});
+
+test("deleteExpense answers 409 for the funding expense of an installment payment and deletes nothing", async () => {
+  const { calls, ports, setLinks } = createMovementPorts();
+  setLinks({ paidInCardStatement: false, fundedCardInstallments: true });
+
+  await assert.rejects(() => createMovementUseCases(ports).deleteExpense("month-1", "expense-1"), { statusCode: 409, message: FUNDING_BLOCKED });
+  assert.equal(calls.some((call) => Array.isArray(call) && call[0] === "tx.movements.delete"), false);
+});
+
+test("updateExpense blocks amount and date changes of an installment funding expense but allows description and subcategory", async () => {
+  const { updated, ports, setLinks } = createMovementPorts();
+  setLinks({ paidInCardStatement: false, fundedCardInstallments: true });
+  const useCases = createMovementUseCases(ports);
+
+  for (const change of [{ amount: 80 }, { occurredAt: "2026-05-11" }]) {
+    await assert.rejects(() => useCases.updateExpense({ ...sameAsStored, ...change }), { statusCode: 409, message: FUNDING_BLOCKED });
+  }
+  assert.deepEqual(updated, []);
+
+  await useCases.updateExpense({ ...sameAsStored, description: "Renamed", sourceSubcategoryId: null });
+  assert.equal(updated.length, 1);
+});
+
+test("updateExpense refuses to attach a card to an installment funding expense, so it never counts again in a statement", async () => {
+  const { updated, ports, setLinks } = createMovementPorts();
+  setLinks({ paidInCardStatement: false, fundedCardInstallments: true });
+
+  await assert.rejects(() => createMovementUseCases(ports).updateExpense({ ...sameAsStored, creditCardId: "card-1" }), {
+    statusCode: 409,
+    message: "Este movimiento pagó cuotas de una tarjeta de crédito; no se le puede asignar una tarjeta.",
+  });
+  assert.deepEqual(updated, []);
 });

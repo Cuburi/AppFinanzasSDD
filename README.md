@@ -98,6 +98,7 @@ Built with AI assistance under a documented process: each feature has a written 
 
 ## Roadmap (v1.1)
 
+- Credit cards: installment purchases, installments paid and remaining, monthly amount due and paid-in-full status.
 - Recurring incomes and expenses.
 - Excel export.
 - Online demo.

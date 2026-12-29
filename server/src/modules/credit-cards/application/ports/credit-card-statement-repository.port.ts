@@ -14,17 +14,30 @@ export type StoredCreditCardStatement = {
   cutoffDate: string;
   dueDate: string;
   amount: number;
+  /** false for v1.0 statements: they never show installments. */
+  includesInstallments: boolean;
   payments: StoredCreditCardStatementPayment[];
 };
 
-export type NewCreditCardStatement = Omit<StoredCreditCardStatement, "id" | "payments">;
+/** A card expense inside a statement period. `paid` once an item payment linked it. */
+export type StoredStatementPurchase = {
+  id: string;
+  description: string | null;
+  amount: number;
+  occurredAt: string;
+  paid: boolean;
+};
+
+export type NewCreditCardStatement = Omit<StoredCreditCardStatement, "id" | "payments" | "includesInstallments">;
 
 export type NewCreditCardStatementPayment = Omit<StoredCreditCardStatementPayment, "id">;
 
 export type CreditCardStatementRepository = {
-  /** Returns the stored statement for (card, cutoff), creating it with `statement.amount` only when missing. */
+  /** Returns the stored statement for (card, cutoff), creating it (with includesInstallments=true) with `statement.amount` only when missing. */
   findOrCreate(statement: NewCreditCardStatement): Promise<StoredCreditCardStatement>;
   findByIdForOwner(ownerId: string, id: string): Promise<StoredCreditCardStatement | null>;
+  /** Card expenses of the period (oldest first) with their paid flag. */
+  listPurchases(creditCardId: string, periodStart: string, periodEnd: string): Promise<StoredStatementPurchase[]>;
   /** Newest cutoff first. */
   listByCard(creditCardId: string): Promise<StoredCreditCardStatement[]>;
   /**

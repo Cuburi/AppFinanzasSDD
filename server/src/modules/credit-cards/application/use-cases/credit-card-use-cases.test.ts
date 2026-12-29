@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import { CreditCardValidationError, rehydrateCreditCard, type CreditCard, type NewCreditCard } from "../../domain/credit-card.js";
+import type { CreditCardInstallmentRepository, StoredCreditCardInstallmentLine } from "../ports/credit-card-installment-repository.port.js";
 import type { CreditCardMovementSummaryPort } from "../ports/credit-card-movement-summary.port.js";
 import type { CreditCardRepository } from "../ports/credit-card-repository.port.js";
 import type { CreditCardStatementRepository, StoredCreditCardStatement } from "../ports/credit-card-statement-repository.port.js";
@@ -57,6 +58,29 @@ const createMovementSummaryStub = (totals: Record<string, number> = {}) => {
   return { movementSummary, calls };
 };
 
+const line = (id: string, cutoffDate: string, amount: number, paid = false, description = "Televisor", number = 1, installmentCount = 3): StoredCreditCardInstallmentLine => ({
+  id,
+  purchaseId: `p-${description}`,
+  description,
+  number,
+  installmentCount,
+  amount,
+  cutoffDate,
+  paid,
+});
+
+const createInstallmentStub = (lines: StoredCreditCardInstallmentLine[] = []) => {
+  const installments = {
+    async listInstallmentsByCutoffs(_creditCardId: string, cutoffDates: string[]) {
+      return lines.filter((candidate) => cutoffDates.includes(candidate.cutoffDate));
+    },
+    async listUnpaidInstallments() {
+      return lines.filter((candidate) => !candidate.paid);
+    },
+  } as unknown as CreditCardInstallmentRepository;
+  return { installments };
+};
+
 const createStatementStore = () => {
   const rows: StoredCreditCardStatement[] = [];
   let sequence = 0;
@@ -65,13 +89,16 @@ const createStatementStore = () => {
     async findOrCreate(statement) {
       const existing = rows.find((row) => row.creditCardId === statement.creditCardId && row.cutoffDate === statement.cutoffDate);
       if (existing) return copy(existing);
-      const row = { ...statement, id: `st-${++sequence}`, payments: [] };
+      const row = { ...statement, includesInstallments: true, id: `st-${++sequence}`, payments: [] };
       rows.push(row);
       return copy(row);
     },
     async findByIdForOwner(_ownerId, id) {
       const row = rows.find((candidate) => candidate.id === id);
       return row ? copy(row) : null;
+    },
+    async listPurchases() {
+      return [];
     },
     async listByCard(creditCardId) {
       return rows.filter((row) => row.creditCardId === creditCardId).sort((a, b) => b.cutoffDate.localeCompare(a.cutoffDate)).map(copy);
@@ -89,7 +116,7 @@ const createStatementStore = () => {
 
 test("credit card use cases create, list, and get owner-scoped cards", async () => {
   const { repository, calls } = createRepositoryStub([buildCard("card-1"), buildCard("card-2", "owner-2")]);
-  const useCases = createCreditCardUseCases({ creditCards: repository, movementSummary: createMovementSummaryStub().movementSummary, statements: createStatementStore().statements });
+  const useCases = createCreditCardUseCases({ creditCards: repository, movementSummary: createMovementSummaryStub().movementSummary, statements: createStatementStore().statements, installments: createInstallmentStub().installments });
 
   const created = await useCases.createCreditCard("owner-1", { issuer: "Visa", name: "Travel", closingDay: 10, dueDay: 25 });
   const listed = await useCases.listCreditCards("owner-1", { active: true });
@@ -103,7 +130,7 @@ test("credit card use cases create, list, and get owner-scoped cards", async () 
 
 test("credit card use cases reject duplicate names and another owner's card", async () => {
   const { repository } = createRepositoryStub([buildCard("card-1", "owner-1", "Main"), buildCard("card-2", "owner-2", "Other")]);
-  const useCases = createCreditCardUseCases({ creditCards: repository, movementSummary: createMovementSummaryStub().movementSummary, statements: createStatementStore().statements });
+  const useCases = createCreditCardUseCases({ creditCards: repository, movementSummary: createMovementSummaryStub().movementSummary, statements: createStatementStore().statements, installments: createInstallmentStub().installments });
 
   await assert.rejects(
     () => useCases.createCreditCard("owner-1", { issuer: "Visa", name: " main ", closingDay: 10, dueDay: 25 }),
@@ -114,7 +141,7 @@ test("credit card use cases reject duplicate names and another owner's card", as
 
 test("credit card use cases inactivate and reactivate owned cards", async () => {
   const { repository } = createRepositoryStub([buildCard("card-1", "owner-1", "Main", true)]);
-  const useCases = createCreditCardUseCases({ creditCards: repository, movementSummary: createMovementSummaryStub().movementSummary, statements: createStatementStore().statements });
+  const useCases = createCreditCardUseCases({ creditCards: repository, movementSummary: createMovementSummaryStub().movementSummary, statements: createStatementStore().statements, installments: createInstallmentStub().installments });
 
   const inactive = await useCases.inactivateCreditCard("owner-1", "card-1");
   const active = await useCases.activateCreditCard("owner-1", "card-1");
@@ -136,23 +163,25 @@ test("credit card use cases return separate closed and open statement buckets fo
     "card-2:2026-05-16": 0,
     "card-2:2026-06-16": 20,
   });
-  const useCases = createCreditCardUseCases({ creditCards: repository, movementSummary, statements: createStatementStore().statements });
+  const useCases = createCreditCardUseCases({ creditCards: repository, movementSummary, statements: createStatementStore().statements, installments: createInstallmentStub().installments });
 
   const summary = await useCases.listCurrentStatementSummaries("owner-1", new Date("2026-07-10T12:00:00.000Z"));
 
   assert.equal(summary.estimation, "APP_ESTIMATED");
   assert.deepEqual(
-    summary.cards.map((card) => ({ creditCardId: card.creditCardId, closedStatement: card.closedStatement, inProgressCycle: card.inProgressCycle })),
+    summary.cards.map((card) => ({ creditCardId: card.creditCardId, closedStatement: card.closedStatement, inProgressCycle: card.inProgressCycle, debt: card.debt })),
     [
       {
         creditCardId: "card-1",
-        closedStatement: { id: "st-1", creditCardId: "card-1", periodStart: "2026-05-16", periodEnd: "2026-06-15", cutoffDate: "2026-06-15", dueDate: "2026-07-12", amount: 125.5, paidAmount: 0, remainingAmount: 125.5, status: "PENDING", payments: [] },
-        inProgressCycle: { periodStart: "2026-06-16", periodEnd: "2026-07-15", cutoffDate: "2026-07-15", amount: 75 },
+        closedStatement: { id: "st-1", creditCardId: "card-1", periodStart: "2026-05-16", periodEnd: "2026-06-15", cutoffDate: "2026-06-15", dueDate: "2026-07-12", purchases: [], amount: 125.5, purchasesAmount: 125.5, installments: [], installmentsAmount: 0, installmentsPaidAmount: 0, purchasesPaidAmount: 0, paidAmount: 0, remainingAmount: 125.5, status: "PENDING", payments: [] },
+        inProgressCycle: { periodStart: "2026-06-16", periodEnd: "2026-07-15", cutoffDate: "2026-07-15", amount: 75, purchasesAmount: 75, installments: [], installmentsAmount: 0, installmentsPaidAmount: 0 },
+        debt: { totalDebt: 200.5, remainingInstallments: 0, paidInFull: false },
       },
       {
         creditCardId: "card-2",
-        closedStatement: { id: "st-2", creditCardId: "card-2", periodStart: "2026-05-16", periodEnd: "2026-06-15", cutoffDate: "2026-06-15", dueDate: "2026-07-12", amount: 0, paidAmount: 0, remainingAmount: 0, status: "NO_CHARGES", payments: [] },
-        inProgressCycle: { periodStart: "2026-06-16", periodEnd: "2026-07-15", cutoffDate: "2026-07-15", amount: 20 },
+        closedStatement: { id: "st-2", creditCardId: "card-2", periodStart: "2026-05-16", periodEnd: "2026-06-15", cutoffDate: "2026-06-15", dueDate: "2026-07-12", purchases: [], amount: 0, purchasesAmount: 0, installments: [], installmentsAmount: 0, installmentsPaidAmount: 0, purchasesPaidAmount: 0, paidAmount: 0, remainingAmount: 0, status: "NO_CHARGES", payments: [] },
+        inProgressCycle: { periodStart: "2026-06-16", periodEnd: "2026-07-15", cutoffDate: "2026-07-15", amount: 20, purchasesAmount: 20, installments: [], installmentsAmount: 0, installmentsPaidAmount: 0 },
+        debt: { totalDebt: 20, remainingInstallments: 0, paidInFull: true },
       },
     ],
   );
@@ -173,7 +202,7 @@ test("a closed statement is stored once and keeps its original amount when old e
   const totals: Record<string, number> = { "card-1:2026-05-16": 125_000, "card-1:2026-06-16": 40_000 };
   const { movementSummary } = createMovementSummaryStub(totals);
   const { statements, rows } = createStatementStore();
-  const useCases = createCreditCardUseCases({ creditCards: repository, movementSummary, statements });
+  const useCases = createCreditCardUseCases({ creditCards: repository, movementSummary, statements, installments: createInstallmentStub().installments });
   const today = new Date("2026-07-10T12:00:00.000Z");
 
   await useCases.listCurrentStatementSummaries("owner-1", today);
@@ -190,7 +219,7 @@ test("statement payments allow partial payments, reject overpayment and charge-f
   const { repository } = createRepositoryStub([buildCard("card-1"), buildCard("card-2", "owner-1", "Backup")]);
   const { movementSummary } = createMovementSummaryStub({ "card-1:2026-05-16": 100_000 });
   const { statements, rows } = createStatementStore();
-  const useCases = createCreditCardUseCases({ creditCards: repository, movementSummary, statements });
+  const useCases = createCreditCardUseCases({ creditCards: repository, movementSummary, statements, installments: createInstallmentStub().installments });
   const today = new Date("2026-07-10T12:00:00.000Z");
   const summary = await useCases.listCurrentStatementSummaries("owner-1", today);
   const charged = summary.cards.find((card) => card.creditCardId === "card-1")!.closedStatement;
@@ -223,7 +252,7 @@ test("statement history lists stored statements newest first and requires an own
   const { repository } = createRepositoryStub([buildCard("card-1")]);
   const { movementSummary } = createMovementSummaryStub({ "card-1:2026-05-16": 10_000, "card-1:2026-06-16": 20_000 });
   const { statements } = createStatementStore();
-  const useCases = createCreditCardUseCases({ creditCards: repository, movementSummary, statements });
+  const useCases = createCreditCardUseCases({ creditCards: repository, movementSummary, statements, installments: createInstallmentStub().installments });
 
   await useCases.listCurrentStatementSummaries("owner-1", new Date("2026-07-10T12:00:00.000Z"));
   await useCases.listCurrentStatementSummaries("owner-1", new Date("2026-08-10T12:00:00.000Z"));
@@ -235,4 +264,142 @@ test("statement history lists stored statements newest first and requires an own
     ["2026-06-15", 10_000, "OVERDUE"],
   ]);
   await assert.rejects(() => useCases.listCardStatements("owner-1", "missing"), CreditCardNotFoundError);
+});
+
+const cycleToday = new Date("2026-07-10T12:00:00.000Z");
+// card-1 closes on the 15th: closed statement cutoff 2026-06-15, in-progress cutoff 2026-07-15.
+
+test("S7: a statement's total is its purchases plus the installments of its own cutoff; other cutoffs are excluded", async () => {
+  const { repository } = createRepositoryStub([buildCard("card-1")]);
+  const { movementSummary } = createMovementSummaryStub({ "card-1:2026-05-16": 100_000, "card-1:2026-06-16": 40_000 });
+  const lines = [
+    line("i-closed", "2026-06-15", 300_000, true, "Televisor", 1),
+    line("i-closed-2", "2026-06-15", 50_000, false, "Nevera", 2, 4),
+    line("i-open", "2026-07-15", 200_000, false, "Televisor", 2),
+    line("i-later", "2026-08-15", 999_000, false, "Televisor", 3),
+  ];
+  const useCases = createCreditCardUseCases({ creditCards: repository, movementSummary, statements: createStatementStore().statements, installments: createInstallmentStub(lines).installments });
+
+  const [card] = (await useCases.listCurrentStatementSummaries("owner-1", cycleToday)).cards;
+  const closed = card.closedStatement;
+  assert.deepEqual(
+    { amount: closed.amount, purchasesAmount: closed.purchasesAmount, installmentsAmount: closed.installmentsAmount, installmentsPaidAmount: closed.installmentsPaidAmount, paidAmount: closed.paidAmount, remainingAmount: closed.remainingAmount, status: closed.status },
+    { amount: 450_000, purchasesAmount: 100_000, installmentsAmount: 350_000, installmentsPaidAmount: 300_000, paidAmount: 300_000, remainingAmount: 150_000, status: "PARTIAL" },
+  );
+  assert.deepEqual(closed.installments, [
+    { id: "i-closed", description: "Televisor", number: 1, installmentCount: 3, amount: 300_000, paid: true, paymentSource: null },
+    { id: "i-closed-2", description: "Nevera", number: 2, installmentCount: 4, amount: 50_000, paid: false, paymentSource: null },
+  ]);
+  assert.deepEqual(
+    { amount: card.inProgressCycle.amount, purchasesAmount: card.inProgressCycle.purchasesAmount, installmentsAmount: card.inProgressCycle.installmentsAmount, ids: card.inProgressCycle.installments.map((i) => i.id) },
+    { amount: 240_000, purchasesAmount: 40_000, installmentsAmount: 200_000, ids: ["i-open"] },
+  );
+});
+
+test("a paid installment of a statement says how it was paid; unpaid and paid-before ones have no source", async () => {
+  const { repository } = createRepositoryStub([buildCard("card-1")]);
+  const { movementSummary } = createMovementSummaryStub({ "card-1:2026-05-16": 0, "card-1:2026-06-16": 0 });
+  const lines = [{ ...line("i-pocket", "2026-06-15", 100_000, true), paymentSource: "POCKET" as const }, line("i-open", "2026-06-15", 50_000, false, "Nevera", 2, 4)];
+  const useCases = createCreditCardUseCases({ creditCards: repository, movementSummary, statements: createStatementStore().statements, installments: createInstallmentStub(lines).installments });
+
+  const [card] = (await useCases.listCurrentStatementSummaries("owner-1", cycleToday)).cards;
+  assert.deepEqual(card.closedStatement.installments.map((item) => [item.id, item.paymentSource]), [["i-pocket", "POCKET"], ["i-open", null]]);
+});
+
+test("S14: a v1.0 statement (includesInstallments=false) keeps its numbers and never shows installments", async () => {
+  const { repository } = createRepositoryStub([buildCard("card-1")]);
+  const { statements, rows } = createStatementStore();
+  rows.push({
+    id: "old",
+    creditCardId: "card-1",
+    periodStart: "2026-05-16",
+    periodEnd: "2026-06-15",
+    cutoffDate: "2026-06-15",
+    dueDate: "2026-07-12",
+    amount: 100_000,
+    includesInstallments: false,
+    payments: [{ id: "pay-old", amount: 30_000, paidAt: "2026-07-01", notes: null }],
+  });
+  const lines = [line("i-closed", "2026-06-15", 300_000)];
+  const useCases = createCreditCardUseCases({ creditCards: repository, movementSummary: createMovementSummaryStub().movementSummary, statements, installments: createInstallmentStub(lines).installments });
+
+  const history = await useCases.listCardStatements("owner-1", "card-1", cycleToday);
+  assert.deepEqual(history.statements[0], {
+    id: "old",
+    creditCardId: "card-1",
+    periodStart: "2026-05-16",
+    periodEnd: "2026-06-15",
+    cutoffDate: "2026-06-15",
+    dueDate: "2026-07-12",
+    purchases: [],
+    amount: 100_000,
+    purchasesAmount: 100_000,
+    installments: [],
+    installmentsAmount: 0,
+    installmentsPaidAmount: 0,
+    purchasesPaidAmount: 30_000,
+    paidAmount: 30_000,
+    remainingAmount: 70_000,
+    status: "PARTIAL",
+    payments: [{ id: "pay-old", amount: 30_000, paidAt: "2026-07-01", notes: null }],
+  });
+
+  const [card] = (await useCases.listCurrentStatementSummaries("owner-1", cycleToday)).cards;
+  assert.equal(card.closedStatement.amount, 100_000);
+  assert.deepEqual(card.closedStatement.installments, []);
+  // Its installment is outside the v1.0 statement, so it is still owed.
+  assert.deepEqual(card.debt, { totalDebt: 70_000 + 300_000, remainingInstallments: 1, paidInFull: false });
+});
+
+test("S8: card debt adds closed remaining, in-progress purchases and unpaid installments; paid in full is separate", async () => {
+  const { repository } = createRepositoryStub([buildCard("card-1")]);
+  const { movementSummary } = createMovementSummaryStub({ "card-1:2026-05-16": 100_000, "card-1:2026-06-16": 40_000 });
+  const lines = [
+    line("i-closed", "2026-06-15", 300_000, true),
+    line("i-open", "2026-07-15", 200_000, false, "Televisor", 2),
+    line("i-later", "2026-08-15", 150_000, false, "Televisor", 3),
+  ];
+  const { statements } = createStatementStore();
+  const useCases = createCreditCardUseCases({ creditCards: repository, movementSummary, statements, installments: createInstallmentStub(lines).installments });
+
+  const before = (await useCases.listCurrentStatementSummaries("owner-1", cycleToday)).cards[0];
+  // closed remaining 100.000 (purchases) + in-progress purchases 40.000 + unpaid installments 200.000 + 150.000
+  assert.deepEqual(before.debt, { totalDebt: 490_000, remainingInstallments: 2, paidInFull: false });
+
+  await useCases.registerStatementPayment("owner-1", before.closedStatement.id, { amount: 100_000, paidAt: "2026-07-05", notes: null }, cycleToday);
+  const after = (await useCases.listCurrentStatementSummaries("owner-1", cycleToday)).cards[0];
+  assert.equal(after.closedStatement.status, "PAID");
+  assert.deepEqual(after.debt, { totalDebt: 390_000, remainingInstallments: 2, paidInFull: true });
+});
+
+test("payments cap at the purchases remaining: installments of the statement do not raise the cap", async () => {
+  const { repository } = createRepositoryStub([buildCard("card-1")]);
+  const { movementSummary } = createMovementSummaryStub({ "card-1:2026-05-16": 100_000 });
+  const lines = [line("i-closed", "2026-06-15", 300_000)];
+  const useCases = createCreditCardUseCases({ creditCards: repository, movementSummary, statements: createStatementStore().statements, installments: createInstallmentStub(lines).installments });
+  const closed = (await useCases.listCurrentStatementSummaries("owner-1", cycleToday)).cards[0].closedStatement;
+
+  await assert.rejects(() => useCases.registerStatementPayment("owner-1", closed.id, { amount: 100_000.01, paidAt: "2026-07-05", notes: null }, cycleToday), {
+    message: "El pago supera el saldo pendiente de compras del extracto.",
+  });
+  const paid = await useCases.registerStatementPayment("owner-1", closed.id, { amount: 100_000, paidAt: "2026-07-05", notes: null }, cycleToday);
+  assert.deepEqual(
+    { amount: paid.amount, purchasesPaidAmount: paid.purchasesPaidAmount, paidAmount: paid.paidAmount, remainingAmount: paid.remainingAmount, status: paid.status, installments: paid.installments.length },
+    { amount: 400_000, purchasesPaidAmount: 100_000, paidAmount: 100_000, remainingAmount: 300_000, status: "PARTIAL", installments: 1 },
+  );
+  await assert.rejects(() => useCases.registerStatementPayment("owner-1", closed.id, { amount: 1, paidAt: "2026-07-06", notes: null }, cycleToday), {
+    message: "El pago supera el saldo pendiente de compras del extracto.",
+  });
+});
+
+test("a statement with installments but no purchases has no consumos to pay", async () => {
+  const { repository } = createRepositoryStub([buildCard("card-1")]);
+  const lines = [line("i-closed", "2026-06-15", 300_000)];
+  const useCases = createCreditCardUseCases({ creditCards: repository, movementSummary: createMovementSummaryStub().movementSummary, statements: createStatementStore().statements, installments: createInstallmentStub(lines).installments });
+  const closed = (await useCases.listCurrentStatementSummaries("owner-1", cycleToday)).cards[0].closedStatement;
+
+  assert.equal(closed.status, "PENDING");
+  await assert.rejects(() => useCases.registerStatementPayment("owner-1", closed.id, { amount: 1, paidAt: "2026-07-06", notes: null }, cycleToday), {
+    message: "Este extracto no tiene consumos para pagar.",
+  });
 });
