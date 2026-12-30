@@ -34,9 +34,9 @@ Status: specification complete (S1–S10); implementation next.
 
 ## Tasks
 
-- [ ] T1 — S1–S4, S7, S9, S10 — route TBD — data model and registration of a split card purchase (current part deducted, next part stored as pending with its subcategory), month view showing the commitment; migration, tests, docs. Commit: —
-- [ ] T2 — S5, S6, S8 — route TBD — pending part in the next month: shown, deducted from Disponible, resolve by applying in the month or from a pocket; month closure and statement payment blocked while pending. Commit: —
-- [ ] T3 — S1, S3, S5, S6, S8, S10 — route TBD — UI: "Repartir entre meses" in the card expense form, commitment in the current month, pending banner and resolve flow in the next month, blocked closure/payment messages. Commit: —
+- [x] T1 — S1–S4, S7, S9, S10 — worker + parent fixes — data model and registration of a split card purchase (current part deducted, next part stored as pending with its subcategory), month view showing the commitment; migration, tests, docs. Commit: —
+- [x] T2 — S5, S6, S8 — worker, three slices — pending part in the next month: shown, deducted from Disponible, resolve by applying in the month or from a pocket; month closure and statement payment blocked while pending. Commit: —
+- [x] T3 — S1, S3, S5, S6, S8, S10 — worker — UI: "Repartir entre meses" in the card expense form, commitment in the current month, pending banner and resolve flow in the next month, blocked closure/payment messages. Commit: —
 
 ## Log
 
@@ -54,3 +54,4 @@ Status: specification complete (S1–S10); implementation next.
 
 - L12 — Native reviews per slice, each with HEAD at its commit: c29eb59 `review-5ba7f9ce7958be01` (risk, reliability; escalated item 3), 86538f9 `review-6810451fa9dbff61` (risk, resilience, reliability; escalated item 4), 279af6d `review-1d06e7117ef438f5` (risk, resilience, reliability; escalated item 4) — all approved. Advisories taken into a hardening round (worker): unexpected errors stored as 400 for the split-resolution Idempotency-Key (3 reviewers), pocket resolution date not clamped to the month, description edit of a resolved split with a deleted template subcategory, amount-payment pending check outside the payment transaction. Left as follow-up: extra query per statement in the history (N+1).
 - L13 — Hardening (worker): split-resolution routes rethrow unexpected errors (key released, 500 logged) while parse errors stay stored (RED: 400 instead of 500); pocket resolution date clamped to the month like apply (RED: resolvedAt outside the month); the amount statement payment reads pending splits inside the locked payment transaction (RED: read outside the lock). Resolved-split description edit already worked (no RED); pinned with a test and kept the revalidation, which also refuses moving a resolved purchase to cash. Unit 455/455; postgres resolution 1/1, split 1/1, statements 1/1, installment payments 6/6 in disposable schemas; none left.
+- L14 — T3 (worker): "Repartir entre meses" in the card expense form (half default, next subcategory from the template), split label and status in the ledger, pending banner with Aplicar / Desde un bolsillo and "incluye $X pendientes", closure block with a link to resolve, payment drawer covering pending parts from a pocket or as external. RED: api 5/6, active month 22/24, closure 2/3, drawer 5/7. Parent checks: client tsc 0, vitest 409/409 (369 before, no existing test changed), build 0. Not done: pending parts in the statement detail/overview (only in the drawer), Playwright (no browsers).

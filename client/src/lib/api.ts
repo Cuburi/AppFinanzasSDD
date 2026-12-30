@@ -1,4 +1,5 @@
 import type {
+  ApplyCardPurchaseSplitInput,
   BusinessDate,
   CloseMonthInput,
   ClosureReview,
@@ -14,6 +15,7 @@ import type {
   InstallmentPurchaseInput,
   InstallmentPurchaseListView,
   InstallmentPurchaseView,
+  PayCardPurchaseSplitFromPocketInput,
   PayOffInstallmentPurchaseInput,
   RegisterCreditCardItemPaymentInput,
   RegisterCreditCardStatementPaymentInput,
@@ -311,6 +313,7 @@ export const api = {
         occurredAt: input.occurredAt,
         paymentMethod: input.paymentMethod,
         creditCardId: input.creditCardId,
+        split: input.split,
       }),
     });
 
@@ -329,7 +332,27 @@ export const api = {
         occurredAt: input.occurredAt,
         paymentMethod: input.paymentMethod,
         creditCardId: input.creditCardId,
+        // undefined is dropped by JSON.stringify (keep the split); null removes it.
+        split: input.split,
       }),
+    });
+
+    return readJson<Month>(response);
+  },
+  async applyCardPurchaseSplit(monthId: string, splitId: string, input: ApplyCardPurchaseSplitInput, options: IdempotencyOptions = {}): Promise<Month> {
+    const response = await fetch(`/api/months/${encodeURIComponent(monthId)}/card-purchase-splits/${encodeURIComponent(splitId)}/apply`, {
+      method: "POST",
+      headers: jsonHeaders(options),
+      body: JSON.stringify(input),
+    });
+
+    return readJson<Month>(response);
+  },
+  async payCardPurchaseSplitFromPocket(monthId: string, splitId: string, input: PayCardPurchaseSplitFromPocketInput, options: IdempotencyOptions = {}): Promise<Month> {
+    const response = await fetch(`/api/months/${encodeURIComponent(monthId)}/card-purchase-splits/${encodeURIComponent(splitId)}/pocket`, {
+      method: "POST",
+      headers: jsonHeaders(options),
+      body: JSON.stringify(input),
     });
 
     return readJson<Month>(response);

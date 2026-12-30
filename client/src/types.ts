@@ -132,6 +132,15 @@ export type CreditCardStatementInstallmentView = {
   paymentSource?: InstallmentPaymentSourceType | null;
 };
 
+/** A card purchase part that falls in the next month and is still unresolved: it blocks paying the statement unless covered at payment time. */
+export type CreditCardStatementPendingSplitView = {
+  splitId: string;
+  movementId: string;
+  description: string | null;
+  /** The next-month part of the purchase. */
+  amount: number;
+};
+
 /** A single-installment card expense of a statement period; `paid` once an item payment covered it (S9). */
 export type CreditCardStatementPurchaseView = {
   id: string;
@@ -174,6 +183,8 @@ export type CreditCardStoredStatementView = CreditCardStatementBucketView & {
   /** Absent on responses from servers that predate item payments (v1.0). */
   purchases?: CreditCardStatementPurchaseView[];
   purchasesPaidAmount?: number;
+  /** Pending next-month parts of the statement's purchases; absent on servers that predate the month split. */
+  pendingSplits?: CreditCardStatementPendingSplitView[];
 };
 
 export type CreditCardDebtView = {
@@ -208,10 +219,15 @@ export type InstallmentPaymentSource =
   | { type: "POCKET"; pocketId: string }
   | { type: "EXTERNAL" };
 
+/** Where the money of a pending next-month part comes from when paying a statement early; the month is not open yet. */
+export type PendingSplitPaymentSource = { type: "POCKET"; pocketId: string } | { type: "EXTERNAL" };
+
 export type RegisterCreditCardItemPaymentInput = {
   paidAt: string;
   purchaseMovementIds: string[];
   installments: Array<{ installmentId: string; source: InstallmentPaymentSource }>;
+  /** Required for every pending split of the statement. */
+  pendingSplits?: Array<{ splitId: string; source: PendingSplitPaymentSource }>;
 };
 
 export type InstallmentPurchaseInput = {
@@ -311,6 +327,12 @@ export type MonthlyIncome = {
 
 export type PaymentMethod = "NON_CASH" | "CASH";
 
+/** Part of a single-installment card purchase that belongs to the next month; the subcategory is a Template subcategory id. */
+export type CardPurchaseSplitInput = {
+  nextMonthAmount: number;
+  nextSubcategoryId: string;
+};
+
 export type RecordExpenseInput = {
   monthId: string;
   sourceSubcategoryId: string | null;
@@ -319,10 +341,13 @@ export type RecordExpenseInput = {
   paymentMethod: PaymentMethod;
   creditCardId?: string | null;
   description?: string;
+  split?: CardPurchaseSplitInput;
 };
 
-export type UpdateExpenseInput = RecordExpenseInput & {
+export type UpdateExpenseInput = Omit<RecordExpenseInput, "split"> & {
   expenseId: string;
+  /** Omitted keeps the current split, an object changes it and `null` removes it. */
+  split?: CardPurchaseSplitInput | null;
 };
 
 export type UpdateMonthCategoryInput = {
@@ -365,6 +390,17 @@ export type ExpenseHistoryFilters = {
   classification?: "UNCATEGORIZED";
 };
 
+export type CardPurchaseSplitStatus = "PENDING" | "APPLIED" | "POCKET" | "EXTERNAL";
+
+export type ExpenseHistorySplit = {
+  id: string;
+  currentMonthAmount: number;
+  nextMonthAmount: number;
+  /** Template subcategory chosen for the next month, or null when it was removed from the Template. */
+  nextSubcategory: { id: string; name: string } | null;
+  status: CardPurchaseSplitStatus;
+};
+
 export type ExpenseHistoryItem = {
   id: string;
   occurredAt: BusinessDate;
@@ -380,6 +416,8 @@ export type ExpenseHistoryItem = {
     id: string;
     name: string;
   } | null;
+  /** Only on card purchases split between this month and the next. */
+  split?: ExpenseHistorySplit;
 };
 
 export type WithdrawCashInput = {
@@ -459,6 +497,24 @@ export type UpdateMonthlyIncomeInput = {
 export type ClosureAllocation = { availableMoney: number; carryAmount: number; excludedAmount: number; shortfallAmount?: number };
 export type CloseMonthInput = Pick<ClosureAllocation, "carryAmount" | "excludedAmount"> & { shortfallAmount?: number; acknowledgedWarningsKey?: string };
 
+/** The next-month part of a card purchase of the previous month, waiting to be applied or paid from a pocket. */
+export type PendingCardPurchaseSplit = {
+  id: string;
+  movementId: string;
+  description: string | null;
+  purchaseAmount: number;
+  /** The part that belongs to this month. */
+  amount: number;
+  purchaseDate: BusinessDate;
+  creditCardId: string | null;
+  creditCardName: string | null;
+  /** Subcategory of this month matching the one chosen when registering, or null when none matches. */
+  subcategory: { id: string; name: string } | null;
+};
+
+export type ApplyCardPurchaseSplitInput = { subcategoryId?: string };
+export type PayCardPurchaseSplitFromPocketInput = { pocketId: string };
+
 export type Month = {
   openingBalance?: number;
   openingSourceMonthId?: string | null;
@@ -474,6 +530,9 @@ export type Month = {
   availableMoney: number;
   cashBalance: number;
   categories: MonthCategory[];
+  /** Only while there are pending parts; `availableMoney` already has `pendingSplitsAmount` deducted. */
+  pendingSplits?: PendingCardPurchaseSplit[];
+  pendingSplitsAmount?: number;
 };
 
 export type ClosurePendingSurplus = {
@@ -512,6 +571,10 @@ export type ClosureReview = {
   availableMoney: number;
   availableMoneyBlocker: "SURPLUS" | "DEFICIT" | null;
   canClose: boolean;
+  /** Only while there are pending card purchase parts: the Spanish message that blocks closing. */
+  pendingSplitsBlocker?: string | null;
+  pendingSplits?: PendingCardPurchaseSplit[];
+  pendingSplitsAmount?: number;
 };
 
 
