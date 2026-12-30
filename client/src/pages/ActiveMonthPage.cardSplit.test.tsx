@@ -327,7 +327,7 @@ describe("ActiveMonthPage card purchase split", () => {
     it("sends null when the user removes the split", async () => {
       const user = userEvent.setup();
       const form = await startEditing(user);
-      await user.click(within(form).getByLabelText("Repartir entre meses"));
+      await user.click(within(form).getByLabelText("Mes actual"));
       await user.click(within(form).getByRole("button", { name: "Guardar corrección" }));
 
       await waitFor(() => expect(apiMock.updateExpense).toHaveBeenCalledTimes(1));

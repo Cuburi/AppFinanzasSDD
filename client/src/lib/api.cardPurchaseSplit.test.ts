@@ -71,4 +71,16 @@ describe("card purchase split API", () => {
 
     expect(bodyOf(0)).toEqual(input);
   });
+
+  it("sends the funding source when recording an expense, leaves it out otherwise and never sends it on update", async () => {
+    await api.recordExpense({ ...expenseInput, fundingSource: { type: "POCKET", pocketId: "pocket-1" } }, { idempotencyKey: "k3" });
+    await api.recordExpense({ ...expenseInput, fundingSource: { type: "EXTERNAL" } }, { idempotencyKey: "k4" });
+    await api.recordExpense(expenseInput, { idempotencyKey: "k5" });
+    await api.updateExpense({ ...expenseInput, expenseId: "e-1" });
+
+    expect(bodyOf(0).fundingSource).toEqual({ type: "POCKET", pocketId: "pocket-1" });
+    expect(bodyOf(1).fundingSource).toEqual({ type: "EXTERNAL" });
+    expect(bodyOf(2)).not.toHaveProperty("fundingSource");
+    expect(bodyOf(3)).not.toHaveProperty("fundingSource");
+  });
 });

@@ -9,8 +9,6 @@ export type CardPurchaseSplitFieldsProps = {
   /** The subcategory currently stored on the split, kept selectable even if the Template list does not include it. */
   currentOption?: { id: string; name: string } | null;
   disabled: boolean;
-  enabled: boolean;
-  onEnabledChange: (enabled: boolean) => void;
   onRetryTemplate: () => void;
   onSubcategoryChange: (id: string) => void;
   onThisMonthChange: (digits: string) => void;
@@ -20,14 +18,12 @@ export type CardPurchaseSplitFieldsProps = {
   thisMonth: string;
 };
 
-/** "Repartir entre meses" (S1-S3, S10): this month's part is typed, the next month's is what is left, with its Template subcategory. */
+/** Fields of the "Repartir entre meses" choice (S1-S3, S10): this month's part is typed, the next month's is what is left, with its Template subcategory. */
 export const CardPurchaseSplitFields = ({
   currentOption,
   disabled,
-  enabled,
   nextAmount,
   nextMonth,
-  onEnabledChange,
   onRetryTemplate,
   onSubcategoryChange,
   onThisMonthChange,
@@ -40,11 +36,6 @@ export const CardPurchaseSplitFields = ({
 
   return (
     <div className="card-split-section">
-      <label className="card-split-toggle">
-        <input checked={enabled} disabled={disabled} onChange={(event) => onEnabledChange(event.target.checked)} type="checkbox" />
-        <span>Repartir entre meses</span>
-      </label>
-      {enabled ? (
         <div className="card-split-fields">
           <p className="card-split-hint">{`Una compra, dos meses: la parte de ${nextMonth} queda pendiente hasta que la confirmes al abrir ese mes. El extracto de la tarjeta no cambia.`}</p>
           <label className="field field-amount">
@@ -71,7 +62,6 @@ export const CardPurchaseSplitFields = ({
             </div>
           ) : null}
         </div>
-      ) : null}
     </div>
   );
 };

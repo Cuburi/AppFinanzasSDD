@@ -314,6 +314,7 @@ export const api = {
         paymentMethod: input.paymentMethod,
         creditCardId: input.creditCardId,
         split: input.split,
+        fundingSource: input.fundingSource,
       }),
     });
 

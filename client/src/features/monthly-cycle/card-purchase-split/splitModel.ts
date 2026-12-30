@@ -30,6 +30,13 @@ export const splitAmountsText = (currentMonthAmount: number, nextMonthAmount: nu
 export const splitSummary = (split: Pick<ExpenseHistorySplit, "currentMonthAmount" | "nextMonthAmount" | "nextSubcategory">, nextMonth: string) =>
   `${splitAmountsText(split.currentMonthAmount, split.nextMonthAmount, nextMonth)} (${split.nextSubcategory?.name ?? "subcategoría por elegir"})`;
 
+/** History label of a purchase funded at registration (S11): "Pagada desde Ahorro" / "Pagada con plata externa". */
+export const fundingLabel = (funding: NonNullable<ExpenseHistorySplit["funding"]>) =>
+  funding.type === "EXTERNAL" ? "Pagada con plata externa" : funding.pocketName ? `Pagada desde ${funding.pocketName}` : "Pagada desde un bolsillo";
+
+/** The source the user can choose for a card purchase: the month itself, a split between two months, a pocket or outside money. */
+export type FundingChoice = "MONTH" | "SPLIT" | "POCKET" | "EXTERNAL";
+
 export type TemplateSubcategoryOption = { id: string; label: string };
 
 /** Active Template subcategories: the next month's part references one of them until that month exists. */

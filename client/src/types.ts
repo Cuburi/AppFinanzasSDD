@@ -333,6 +333,9 @@ export type CardPurchaseSplitInput = {
   nextSubcategoryId: string;
 };
 
+/** Where a single-installment card purchase gets its money when it is not the month's (S11); exclusive with `split`. */
+export type CardPurchaseFundingSource = { type: "POCKET"; pocketId: string } | { type: "EXTERNAL" };
+
 export type RecordExpenseInput = {
   monthId: string;
   sourceSubcategoryId: string | null;
@@ -342,9 +345,11 @@ export type RecordExpenseInput = {
   creditCardId?: string | null;
   description?: string;
   split?: CardPurchaseSplitInput;
+  /** Only when registering: the source is fixed afterwards (delete and register again to change it). */
+  fundingSource?: CardPurchaseFundingSource;
 };
 
-export type UpdateExpenseInput = Omit<RecordExpenseInput, "split"> & {
+export type UpdateExpenseInput = Omit<RecordExpenseInput, "split" | "fundingSource"> & {
   expenseId: string;
   /** Omitted keeps the current split, an object changes it and `null` removes it. */
   split?: CardPurchaseSplitInput | null;
@@ -399,6 +404,8 @@ export type ExpenseHistorySplit = {
   /** Template subcategory chosen for the next month, or null when it was removed from the Template. */
   nextSubcategory: { id: string; name: string } | null;
   status: CardPurchaseSplitStatus;
+  /** Present when the purchase was funded at registration: nothing reduced the month. */
+  funding?: { type: "POCKET"; pocketId: string | null; pocketName: string | null } | { type: "EXTERNAL" };
 };
 
 export type ExpenseHistoryItem = {
