@@ -5,14 +5,21 @@ import { readIsoDateString } from "../dto/shared-parsers.js";
 import { mapMonth } from "../mappers/monthly-cycle-mappers.js";
 import { assertOccurredAtWithinMonth, calculateCashBalance } from "../shared/cash-ledger.js";
 import {
+  CARD_PURCHASE_FUNDING_EXCLUSIVE_MESSAGE,
+  CARD_PURCHASE_FUNDING_LOCKED_MESSAGE,
+  CARD_PURCHASE_FUNDING_STATEMENT_PAID_MESSAGE,
   CARD_PURCHASE_SPLIT_LOCKED_DELETE_MESSAGE,
   CARD_PURCHASE_SPLIT_LOCKED_EDIT_MESSAGE,
   CARD_PURCHASE_SPLIT_RESOLUTION_LOCKED_MESSAGE,
   CARD_PURCHASE_SPLIT_RESOLVED_MESSAGE,
   CARD_PURCHASE_SPLIT_STATEMENT_PAID_MESSAGE,
+  assertCardPurchaseCanBeFunded,
+  isFundedAtRegistration,
   prepareCardPurchaseSplit,
 } from "../shared/card-purchase-split.js";
+import { preparePocketWithdrawal, withdrawFromPocketInTransaction } from "../shared/pocket-withdrawal.js";
 import { decimal } from "../shared/money.js";
+import { randomUUID } from "node:crypto";
 import { findMonthSubcategory, lockMutableMonthForMutation } from "../shared/month-queries.js";
 import { DomainError } from "../shared/service-errors.js";
 import type { MonthlyCyclePorts, MovementRecord } from "../application/ports/monthly-cycle-ports.js";
@@ -59,6 +66,25 @@ const prepareSplit = async (txPorts: MonthlyCycleTransactionPorts, input: Record
   return split;
 };
 
+/**
+ * Funds a card purchase at registration (S11, S12): a pocket withdrawal dated the purchase date (checked and made in the caller's
+ * transaction, reusing the pocket withdrawal rules) or money outside the app. Returns the split record to store, born resolved
+ * with the whole amount deferred, so the month and its subcategory count nothing and nothing is pending next month.
+ */
+const prepareFunding = async (txPorts: MonthlyCycleTransactionPorts, input: RecordExpenseInput, occurredAt: Date) => {
+  if (!input.fundingSource) return undefined;
+
+  assertCardPurchaseCanBeFunded(input);
+  const base = { nextMonthAmount: decimal(input.amount), nextTemplateSubcategoryId: null };
+  if (input.fundingSource.type === "EXTERNAL") return { ...base, resolved: { status: "EXTERNAL" as const, resolutionMovementId: null, resolvedAt: occurredAt } };
+
+  const withdrawal = { sourcePocketId: input.fundingSource.pocketId, amount: input.amount, occurredAt: input.occurredAt, description: `Compra con tarjeta pagada desde bolsillo · ${input.description ?? "sin descripción"}` };
+  const withdrawalId = randomUUID();
+  await withdrawFromPocketInTransaction(txPorts, withdrawal, preparePocketWithdrawal(withdrawal), withdrawalId);
+
+  return { ...base, resolved: { status: "POCKET" as const, resolutionMovementId: withdrawalId, resolvedAt: occurredAt } };
+};
+
 /** A split can only be created, changed or removed while no payment covers the statement that contains the purchase. */
 const assertStatementsHaveNoPayments = async (txPorts: MonthlyCycleTransactionPorts, purchases: Array<{ creditCardId?: string | null; occurredAt?: Date }>) => {
   const checked = new Set<string>();
@@ -74,6 +100,7 @@ const assertStatementsHaveNoPayments = async (txPorts: MonthlyCycleTransactionPo
  * subcategory, the date and (for cash) the balance. `movementId` lets the caller reference the new expense.
  */
 export const recordExpenseInTransaction = async (txPorts: MonthlyCycleTransactionPorts, input: RecordExpenseInput, movementId?: string): Promise<void> => {
+  if (input.fundingSource && input.split) throw new DomainError(400, CARD_PURCHASE_FUNDING_EXCLUSIVE_MESSAGE);
   const existingMonth = await lockMutableMonthForMutation(txPorts.months, input.monthId);
 
   if (input.sourceSubcategoryId && !findMonthSubcategory(existingMonth, input.sourceSubcategoryId)) {
@@ -84,6 +111,7 @@ export const recordExpenseInTransaction = async (txPorts: MonthlyCycleTransactio
   const occurredAt = businessDateToPrisma(input.occurredAt);
   const cardPurchaseSplit = await prepareSplit(txPorts, input);
   if (cardPurchaseSplit) await assertStatementsHaveNoPayments(txPorts, [{ creditCardId: input.creditCardId, occurredAt }]);
+  if (input.fundingSource) assertCardPurchaseCanBeFunded(input);
 
   if (input.paymentMethod === PaymentMethod.CASH && calculateCashBalance(existingMonth.movements) < input.amount) {
     throw new DomainError(409, "Efectivo insuficiente para este gasto.");
@@ -92,6 +120,8 @@ export const recordExpenseInTransaction = async (txPorts: MonthlyCycleTransactio
   if (input.creditCardId) {
     await txPorts.creditCards.ensureCreditCardIsActive(SINGLE_USER_OWNER_ID, input.creditCardId);
   }
+
+  const fundedSplit = await prepareFunding(txPorts, input, occurredAt);
 
   await txPorts.movements.create({
     ...(movementId ? { id: movementId } : {}),
@@ -103,7 +133,7 @@ export const recordExpenseInTransaction = async (txPorts: MonthlyCycleTransactio
     monthId: input.monthId,
     sourceSubcategoryId: input.sourceSubcategoryId,
     creditCardId: input.creditCardId ?? null,
-    ...(cardPurchaseSplit ? { cardPurchaseSplit } : {}),
+    ...(cardPurchaseSplit || fundedSplit ? { cardPurchaseSplit: cardPurchaseSplit ?? fundedSplit } : {}),
   });
 };
 
@@ -132,6 +162,15 @@ export const createMovementService = (dependencies: MonthlyCycleWorkflowDependen
         const existingDay = existingExpense.occurredAt ? businessDateFromPrisma(existingExpense.occurredAt) : null;
         const dateChanged = existingDay !== input.occurredAt;
         const cardChanged = (existingExpense.creditCardId ?? null) !== (input.creditCardId ?? null);
+        // A purchase funded at registration keeps its money fixed: only description and subcategory change (S11).
+        const existingSplit = existingExpense.cardPurchaseSplit ?? null;
+        if (isFundedAtRegistration(existingExpense)) {
+          const paymentMethodChanged = existingExpense.paymentMethod !== undefined && existingExpense.paymentMethod !== input.paymentMethod;
+          if (amountChanged || dateChanged || cardChanged || paymentMethodChanged || input.split !== undefined || input.fundingSource !== undefined) throw new DomainError(409, CARD_PURCHASE_FUNDING_LOCKED_MESSAGE);
+        } else if (input.fundingSource !== undefined) {
+          throw new DomainError(409, CARD_PURCHASE_FUNDING_LOCKED_MESSAGE);
+        }
+
         if (links.paidInCardStatement || links.fundedCardInstallments) {
           if (links.fundedCardInstallments && (amountChanged || dateChanged)) throw new DomainError(409, INSTALLMENT_FUNDING_MESSAGE);
           // A funding expense never carries a card: with one it would count again as a purchase in a statement.
@@ -153,8 +192,7 @@ export const createMovementService = (dependencies: MonthlyCycleWorkflowDependen
         const occurredAt = businessDateToPrisma(input.occurredAt);
 
         // While the deferred part is pending the split can be changed or removed (S7); once resolved the amount, date and card are locked.
-        const existingSplit = existingExpense.cardPurchaseSplit ?? null;
-        if (existingSplit && existingSplit.status !== "PENDING") {
+        if (existingSplit && existingSplit.status !== "PENDING" && !isFundedAtRegistration(existingExpense)) {
           if (amountChanged || dateChanged || cardChanged) throw new DomainError(409, CARD_PURCHASE_SPLIT_LOCKED_EDIT_MESSAGE);
           if (input.split !== undefined) throw new DomainError(409, CARD_PURCHASE_SPLIT_RESOLVED_MESSAGE);
         }
@@ -166,7 +204,7 @@ export const createMovementService = (dependencies: MonthlyCycleWorkflowDependen
         const carriesSplit = cardPurchaseSplit !== null && cardPurchaseSplit !== undefined || (input.split === undefined && existingSplit !== null);
         if (splitChanges || (carriesSplit && (dateChanged || cardChanged))) await assertStatementsHaveNoPayments(txPorts, [existingExpense, { creditCardId: input.creditCardId, occurredAt }]);
         // An edit that does not mention the split keeps it, as long as the edited purchase can still carry it.
-        if (input.split === undefined && existingSplit) {
+        if (input.split === undefined && existingSplit && !isFundedAtRegistration(existingExpense)) {
           prepareCardPurchaseSplit(input, { nextMonthAmount: Number(existingSplit.nextMonthAmount.toString()), nextSubcategoryId: existingSplit.nextTemplateSubcategoryId ?? "" });
         }
 
@@ -201,8 +239,14 @@ export const createMovementService = (dependencies: MonthlyCycleWorkflowDependen
         const existingMonth = await lockMutableMonthForMutation(txPorts.months, monthId);
 
         const existingExpense = assertExpenseBelongsToMonth(await txPorts.movements.findById(expenseId), monthId);
+        // A purchase funded at registration can be deleted until its statement has a payment; the pocket withdrawal goes with it (S11, S12).
+        const fundedAtRegistration = isFundedAtRegistration(existingExpense);
+        if (fundedAtRegistration && existingExpense.creditCardId && existingExpense.occurredAt
+          && await txPorts.movements.cardStatementHasPayments({ creditCardId: existingExpense.creditCardId, occurredAt: existingExpense.occurredAt })) {
+          throw new DomainError(409, CARD_PURCHASE_FUNDING_STATEMENT_PAID_MESSAGE);
+        }
         // A pending split goes away with its purchase (S7); a resolved one keeps the purchase it resolves.
-        if (existingExpense.cardPurchaseSplit && existingExpense.cardPurchaseSplit.status !== "PENDING") throw new DomainError(409, CARD_PURCHASE_SPLIT_LOCKED_DELETE_MESSAGE);
+        if (!fundedAtRegistration && existingExpense.cardPurchaseSplit && existingExpense.cardPurchaseSplit.status !== "PENDING") throw new DomainError(409, CARD_PURCHASE_SPLIT_LOCKED_DELETE_MESSAGE);
 
         const links = await txPorts.movements.findPaymentLinks(expenseId);
         if (links.paidInCardStatement) throw new DomainError(409, PAID_PURCHASE_DELETE_MESSAGE);
@@ -210,6 +254,8 @@ export const createMovementService = (dependencies: MonthlyCycleWorkflowDependen
         if (links.fundedCardInstallments) throw new DomainError(409, INSTALLMENT_FUNDING_MESSAGE);
 
         await txPorts.movements.delete(expenseId);
+        const withdrawalId = fundedAtRegistration ? existingExpense.cardPurchaseSplit?.resolutionMovementId : null;
+        if (withdrawalId) await txPorts.movements.delete(withdrawalId);
 
         return txPorts.months.findById(monthId);
       });

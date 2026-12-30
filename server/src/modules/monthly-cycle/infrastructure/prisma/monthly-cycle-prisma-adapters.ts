@@ -61,7 +61,11 @@ const ensureCreditCardIsActive = async (db: MonthlyCycleDb, ownerId: string, cre
 
 const toPrismaDecimal = (value: MonthlyCycleMoney) => new Prisma.Decimal(value.toString());
 
-const toPrismaSplit = (split: CardPurchaseSplitData) => ({ nextMonthAmount: toPrismaDecimal(split.nextMonthAmount), nextTemplateSubcategoryId: split.nextTemplateSubcategoryId });
+const toPrismaSplit = (split: CardPurchaseSplitData) => ({
+  nextMonthAmount: toPrismaDecimal(split.nextMonthAmount),
+  nextTemplateSubcategoryId: split.nextTemplateSubcategoryId,
+  ...(split.resolved ? { status: split.resolved.status, resolutionMovementId: split.resolved.resolutionMovementId, resolvedAt: split.resolved.resolvedAt } : {}),
+});
 
 export const createMonthlyCyclePrismaAdapters = (db: MonthlyCycleDb): MonthlyCyclePrismaPortSet => ({
   months: {

@@ -74,3 +74,15 @@ test("expense DTO parsing rejects a malformed split with Spanish messages", () =
   assert.throws(() => parseRecordExpenseInput("month-1", { ...base, split: { nextMonthAmount: 0, nextSubcategoryId: "t" } }), { message: "Parte del mes siguiente debe ser mayor que cero." });
   assert.throws(() => parseRecordExpenseInput("month-1", { ...base, split: { nextMonthAmount: 50 } }), { message: "Subcategoría del mes siguiente: valor obligatorio." });
 });
+
+test("expense DTO parsing accepts a pocket or external funding source, exclusive with the split", () => {
+  const base = { sourceSubcategoryId: "subcategory-1", amount: 42, occurredAt: "2026-05-10", paymentMethod: PaymentMethod.NON_CASH, creditCardId: "card-1" };
+  assert.deepEqual(parseRecordExpenseInput("month-1", { ...base, fundingSource: { type: "POCKET", pocketId: "pocket-1" } }).fundingSource, { type: "POCKET", pocketId: "pocket-1" });
+  assert.deepEqual(parseRecordExpenseInput("month-1", { ...base, fundingSource: { type: "EXTERNAL" } }).fundingSource, { type: "EXTERNAL" });
+  assert.deepEqual(parseUpdateExpenseInput("month-1", "expense-1", { ...base, fundingSource: { type: "EXTERNAL" } }).fundingSource, { type: "EXTERNAL" });
+  assert.equal("fundingSource" in parseRecordExpenseInput("month-1", base), false);
+  assert.throws(() => parseRecordExpenseInput("month-1", { ...base, fundingSource: { type: "EXTERNAL" }, split: { nextMonthAmount: 10, nextSubcategoryId: "tpl" } }), { message: "Elegí un solo origen: repartir entre meses o bolsillo/externo, no ambos." });
+  for (const fundingSource of [null, "POCKET", { type: "CASH" }, { type: "POCKET" }, { type: "POCKET", pocketId: "  " }]) {
+    assert.throws(() => parseRecordExpenseInput("month-1", { ...base, fundingSource }), { message: "El origen del dinero debe ser un bolsillo (con su identificador) o externo." });
+  }
+});

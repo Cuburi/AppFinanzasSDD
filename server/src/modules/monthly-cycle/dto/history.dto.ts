@@ -9,6 +9,11 @@ export type ExpenseSplitView = {
   /** Template subcategory chosen for the next month; null if the template no longer has it. */
   nextSubcategory: { id: string; name: string } | null;
   status: "PENDING" | "APPLIED" | "POCKET" | "EXTERNAL";
+  /**
+   * Present when the purchase was funded at registration (S11): nothing reduced the month, the money came from a pocket
+   * ("Pagada desde <bolsillo>") or from outside the app ("Pagada con plata externa").
+   */
+  funding?: { type: "POCKET"; pocketId: string | null; pocketName: string | null } | { type: "EXTERNAL" };
 };
 
 export type ExpenseHistoryItemView = {

@@ -2,7 +2,7 @@ import { PaymentMethod } from "../application/monthly-cycle-types.js";
 
 import type { CashSummaryView, ExpenseHistoryView, ExpenseSplitView, MonthView, PendingCardPurchaseSplitView, TemplateView } from "../dto/index.js";
 import { calculateMonthBalances } from "../balance-calculator.js";
-import { currentMonthExpenseAmount } from "../shared/card-purchase-split.js";
+import { currentMonthExpenseAmount, isFundedAtRegistration } from "../shared/card-purchase-split.js";
 import { calculateCashBalance } from "../shared/cash-ledger.js";
 import { decimalToNumber } from "../shared/money.js";
 import type { MonthRecord, TemplateCategoryRecord } from "../shared/service-types.js";
@@ -111,6 +111,9 @@ const mapExpenseSplit = (movement: MovementHistoryRecord): { split?: ExpenseSpli
       nextMonthAmount: decimalToNumber(split.nextMonthAmount),
       nextSubcategory: split.nextTemplateSubcategory ? { id: split.nextTemplateSubcategory.id, name: split.nextTemplateSubcategory.name } : null,
       status: split.status,
+      ...(isFundedAtRegistration(movement)
+        ? { funding: split.status === "POCKET" ? { type: "POCKET" as const, pocketId: split.resolutionMovement?.sourcePocket?.id ?? null, pocketName: split.resolutionMovement?.sourcePocket?.name ?? null } : { type: "EXTERNAL" as const } }
+        : {}),
     },
   };
 };

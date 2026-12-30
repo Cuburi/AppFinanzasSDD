@@ -61,7 +61,13 @@ export type MovementPaymentLinks = {
 };
 
 /** Deferred part of a split card purchase to store with its purchase movement (always created PENDING). */
-export type CardPurchaseSplitData = { nextMonthAmount: MonthlyCycleMoney; nextTemplateSubcategoryId: string };
+export type CardPurchaseSplitData = {
+  nextMonthAmount: MonthlyCycleMoney;
+  /** Null for a purchase funded at registration: nothing is deferred to a next-month subcategory. */
+  nextTemplateSubcategoryId: string | null;
+  /** Funding at registration (S11): the record is created already resolved, with the pocket withdrawal as its resolution. */
+  resolved?: { status: "POCKET" | "EXTERNAL"; resolutionMovementId: string | null; resolvedAt: Date };
+};
 
 export type CardPurchaseSplitStatus = "PENDING" | "APPLIED" | "POCKET" | "EXTERNAL";
 

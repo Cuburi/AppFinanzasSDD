@@ -231,7 +231,7 @@ test("monthly-cycle Prisma movements persist null classifications and filter unc
   assert.deepEqual(calls, [
     ["create", { data: { type: "EXPENSE", amount: amount(75), monthId: "month-1", sourceSubcategoryId: null, creditCardId: "card-1" } }],
     ["update", { where: { id: "expense-1" }, data: { amount: amount(90), description: undefined, occurredAt: new Date("2026-05-11T00:00:00.000Z"), paymentMethod: "NON_CASH", sourceSubcategoryId: null, creditCardId: null } }],
-    ["findMany", { where: { monthId: "month-1", type: "EXPENSE", sourceSubcategoryId: null }, orderBy: [{ occurredAt: "desc" }, { createdAt: "desc" }], include: { cardPurchaseSplit: { include: { nextTemplateSubcategory: { select: { id: true, name: true } } } } } }],
+    ["findMany", { where: { monthId: "month-1", type: "EXPENSE", sourceSubcategoryId: null }, orderBy: [{ occurredAt: "desc" }, { createdAt: "desc" }], include: { cardPurchaseSplit: { include: { nextTemplateSubcategory: { select: { id: true, name: true } }, resolutionMovement: { select: { sourcePocket: { select: { id: true, name: true } } } } } } } }],
   ]);
 });
 
@@ -692,4 +692,17 @@ test("resolving a split is a guarded write: only a PENDING split changes, otherw
 
   count = 0;
   await assert.rejects(() => movements.resolveCardPurchaseSplit({ splitId: "split-1", status: "EXTERNAL", resolutionMovementId: null, resolvedAt }), { statusCode: 409 });
+});
+
+test("a purchase funded at registration is stored with a split born resolved (S11)", async () => {
+  const calls: Array<{ data: Record<string, unknown> }> = [];
+  const db: any = { movement: { async create(args: { data: Record<string, unknown> }) { calls.push(args); } } };
+  const ports = createMonthlyCyclePrismaAdapters(db);
+  const resolvedAt = new Date("2026-05-10T00:00:00.000Z");
+
+  await ports.movements.create({ type: "EXPENSE", amount: amount(100), monthId: "month-1", sourceSubcategoryId: null, creditCardId: "card-1", cardPurchaseSplit: { nextMonthAmount: amount(100), nextTemplateSubcategoryId: null, resolved: { status: "POCKET", resolutionMovementId: "withdrawal-1", resolvedAt } } });
+  await ports.movements.create({ type: "EXPENSE", amount: amount(100), monthId: "month-1", sourceSubcategoryId: null, creditCardId: "card-1", cardPurchaseSplit: { nextMonthAmount: amount(100), nextTemplateSubcategoryId: null, resolved: { status: "EXTERNAL", resolutionMovementId: null, resolvedAt } } });
+
+  assert.deepEqual(calls[0]!.data.cardPurchaseSplit, { create: { nextMonthAmount: amount(100), nextTemplateSubcategoryId: null, status: "POCKET", resolutionMovementId: "withdrawal-1", resolvedAt } });
+  assert.deepEqual(calls[1]!.data.cardPurchaseSplit, { create: { nextMonthAmount: amount(100), nextTemplateSubcategoryId: null, status: "EXTERNAL", resolutionMovementId: null, resolvedAt } });
 });

@@ -9,6 +9,9 @@ export type CardPurchaseSplitRecord = {
   nextTemplateSubcategoryId: string | null;
   nextTemplateSubcategory?: { id: string; name: string } | null;
   status: CardPurchaseSplitStatusValue;
+  /** The pocket withdrawal that resolved the record, when there is one; for a purchase funded from a pocket it names the pocket. */
+  resolutionMovementId?: string | null;
+  resolutionMovement?: { sourcePocket?: { id: string; name: string } | null } | null;
 };
 
 /** A PENDING part of a split card purchase of the previous calendar month, waiting to be resolved in the month that carries it. */
@@ -36,7 +39,23 @@ export type LockedCardPurchaseSplitRecord = {
   movement: { id: string; description: string | null; amount: MonthlyCycleMoney; occurredAt: Date; monthId: string | null; creditCardId: string | null; month: { year: number; month: number } | null };
 };
 
-export const cardPurchaseSplitInclude = { cardPurchaseSplit: { include: { nextTemplateSubcategory: { select: { id: true, name: true } } } } };
+export const cardPurchaseSplitInclude = {
+  cardPurchaseSplit: {
+    include: {
+      nextTemplateSubcategory: { select: { id: true, name: true } },
+      resolutionMovement: { select: { sourcePocket: { select: { id: true, name: true } } } },
+    },
+  },
+};
+
+/** What a split row is created with: the deferred part, and the resolution too when the purchase is funded at registration. */
+export type CardPurchaseSplitCreateData = {
+  nextMonthAmount: MonthlyCycleMoney;
+  nextTemplateSubcategoryId: string | null;
+  status?: "POCKET" | "EXTERNAL";
+  resolutionMovementId?: string | null;
+  resolvedAt?: Date;
+};
 
 export const templateInclude = {
   subcategories: {
@@ -257,7 +276,7 @@ export type MonthlyCycleDb = {
         targetPocketId?: string | null;
         externalSourceLabel?: string | null;
         creditCardId?: string | null;
-        cardPurchaseSplit?: { create: { nextMonthAmount: MonthlyCycleMoney; nextTemplateSubcategoryId: string } };
+        cardPurchaseSplit?: { create: CardPurchaseSplitCreateData };
       };
     }): Promise<unknown>;
     update(args: {
@@ -270,7 +289,7 @@ export type MonthlyCycleDb = {
         sourceSubcategoryId?: string | null;
         creditCardId?: string | null;
         cardPurchaseSplit?:
-          | { upsert: { create: { nextMonthAmount: MonthlyCycleMoney; nextTemplateSubcategoryId: string }; update: { nextMonthAmount: MonthlyCycleMoney; nextTemplateSubcategoryId: string } } }
+          | { upsert: { create: CardPurchaseSplitCreateData; update: CardPurchaseSplitCreateData } }
           | { delete: true };
       };
     }): Promise<unknown>;

@@ -109,3 +109,24 @@ test("the ledger reports the pending amount so its effects reconcile with the Di
   assert.equal(ledger.entries.reduce((sum, entry) => sum + entry.balanceEffects.availableMoney, 0) - (ledger.pendingSplitsAmount ?? 0), mapMonth(withPending).availableMoney);
   assert.equal("pendingSplitsAmount" in mapMonthlyLedger(nextMonth, true), false);
 });
+
+test("the expense history says where a purchase funded at registration got its money, and the month counts nothing of it (S11)", () => {
+  const funded = (status: "POCKET" | "EXTERNAL") => ({
+    ...purchase,
+    cardPurchaseSplit: { id: "split-f", nextMonthAmount: amount(100), nextTemplateSubcategoryId: null, nextTemplateSubcategory: null, status, resolutionMovementId: status === "POCKET" ? "w-1" : null, resolutionMovement: status === "POCKET" ? { sourcePocket: { id: "pocket-1", name: "Viajes" } } : null },
+  });
+  const [pocket] = mapExpenseHistory({ ...month, movements: [funded("POCKET")] }, [funded("POCKET")]).expenses;
+  const [external] = mapExpenseHistory({ ...month, movements: [funded("EXTERNAL")] }, [funded("EXTERNAL")]).expenses;
+
+  assert.deepEqual(pocket.split, { id: "split-f", currentMonthAmount: 0, nextMonthAmount: 100, nextSubcategory: null, status: "POCKET", funding: { type: "POCKET", pocketId: "pocket-1", pocketName: "Viajes" } });
+  assert.deepEqual(external.split, { id: "split-f", currentMonthAmount: 0, nextMonthAmount: 100, nextSubcategory: null, status: "EXTERNAL", funding: { type: "EXTERNAL" } });
+  assert.equal(mapMonth({ ...month, movements: [funded("POCKET")] }).availableMoney, 1000);
+  assert.equal(mapMonth({ ...month, movements: [funded("EXTERNAL")] }).categories[0].subcategories[0].available, 300);
+});
+
+test("a real split resolved from the next month shows no funding in the history", () => {
+  const resolved = { ...purchase, cardPurchaseSplit: { ...purchase.cardPurchaseSplit, status: "POCKET" as const, resolutionMovement: { sourcePocket: { id: "pocket-1", name: "Viajes" } } } };
+  const [item] = mapExpenseHistory({ ...month, movements: [resolved] }, [resolved]).expenses;
+
+  assert.equal("funding" in item.split!, false);
+});

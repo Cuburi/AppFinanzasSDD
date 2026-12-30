@@ -55,6 +55,8 @@ const createMovementPorts = (period = { year: 2026, month: 5 }, templateSubcateg
   let storedExpense: { id: string; type: MovementType; monthId: string; occurredAt: Date; amount?: Prisma.Decimal; creditCardId?: string | null; cardPurchaseSplit?: { nextMonthAmount: Prisma.Decimal; nextTemplateSubcategoryId: string | null; status: "PENDING" | "APPLIED" | "POCKET" | "EXTERNAL" } | null } = { id: "expense-1", type: MovementType.EXPENSE, monthId: month.id, occurredAt: new Date("2026-05-10T00:00:00.000Z"), amount: amount(75), creditCardId: null };
   let links: { paidInCardStatement: boolean; fundedCardInstallments: boolean; resolvesCardPurchaseSplit?: boolean } = { paidInCardStatement: false, fundedCardInstallments: false };
   let statementHasPayments = false;
+  let pocketBalance = 0;
+  let pocketInactive = false;
   const statementChecks: unknown[] = [];
   let lockCalls = 0;
   const txPorts = {
@@ -84,7 +86,7 @@ const createMovementPorts = (period = { year: 2026, month: 5 }, templateSubcateg
         statementChecks.push(input);
         return statementHasPayments;
       },
-      async create(args: { type: MovementType; amount: Prisma.Decimal; targetPocketId?: string | null; creditCardId?: string | null }) {
+      async create(args: { type: MovementType; amount: Prisma.Decimal; targetPocketId?: string | null; creditCardId?: string | null; id?: string }) {
         created.push(args); calls.push(["tx.movements.create", args.type, args.amount.toString(), args.targetPocketId ?? null, args.creditCardId ?? null]);
       },
       async updateExpense(input: { expenseId: string; amount: Prisma.Decimal; occurredAt: Date; creditCardId?: string | null; cardPurchaseSplit?: unknown }) {
@@ -99,6 +101,10 @@ const createMovementPorts = (period = { year: 2026, month: 5 }, templateSubcateg
     pockets: {
       async ensurePocketIsActive(pocketId: string, label: string) {
         calls.push(["tx.pockets.ensurePocketIsActive", pocketId, label]);
+        if (pocketInactive) throw Object.assign(new Error(`${label} no encontrado o inactivo.`), { statusCode: 404 });
+      },
+      async getBalance() {
+        return pocketBalance;
       },
     },
     creditCards: {
@@ -132,7 +138,7 @@ const createMovementPorts = (period = { year: 2026, month: 5 }, templateSubcateg
     },
   } as unknown as MonthlyCyclePorts;
 
-  return { calls, created, updated, statementChecks, setStatementHasPayments: (value: boolean) => { statementHasPayments = value; }, ports, setLinks: (value: typeof links) => { links = value; }, setStoredExpense: (expense: typeof storedExpense) => { storedExpense = expense; }, getLockCalls: () => lockCalls };
+  return { calls, created, updated, statementChecks, setStatementHasPayments: (value: boolean) => { statementHasPayments = value; }, setPocketBalance: (value: number) => { pocketBalance = value; }, setPocketInactive: () => { pocketInactive = true; }, ports, setLinks: (value: typeof links) => { links = value; }, setStoredExpense: (expense: typeof storedExpense) => { storedExpense = expense; }, getLockCalls: () => lockCalls };
 };
 
 test("movement mutations lock the owning month before evaluating mutable state", async () => {
@@ -844,4 +850,138 @@ test("editing a purchase that carries a split to another date or card checks the
   plain.setStatementHasPayments(true);
   await createMovementUseCases(plain.ports).updateExpense({ ...splitCardExpense, expenseId: "expense-1", creditCardId: "card-2" } as never);
   assert.equal(plain.updated.length, 1);
+});
+
+// S11/S12: funding source of a single-installment card purchase (T4).
+type FundingCreate = { id?: string; type: MovementType; amount: Prisma.Decimal; occurredAt: Date; sourcePocketId?: string | null; creditCardId?: string | null; description?: string | null; cardPurchaseSplit?: { nextMonthAmount: Prisma.Decimal; nextTemplateSubcategoryId: string | null; resolved?: { status: string; resolutionMovementId: string | null; resolvedAt: Date } } };
+const pocketFunding = { type: "POCKET" as const, pocketId: "pocket-1" };
+
+test("recordExpense funded from a pocket withdraws the full amount on the purchase date and stores the record already resolved (S11, S12)", async () => {
+  const { ports, created, calls, setPocketBalance } = createMovementPorts();
+  setPocketBalance(500);
+
+  await createMovementUseCases(ports).recordExpense({ ...splitCardExpense, description: "Celular", fundingSource: pocketFunding });
+
+  const [withdrawal, purchase] = created as FundingCreate[];
+  assert.equal(created.length, 2);
+  assert.equal(withdrawal!.type, MovementType.DEFICIT_COVER_FROM_POCKET);
+  assert.equal(withdrawal!.amount.toString(), "100");
+  assert.equal(withdrawal!.sourcePocketId, "pocket-1");
+  assert.equal(withdrawal!.occurredAt.toISOString(), "2026-05-10T00:00:00.000Z");
+  assert.match(withdrawal!.id ?? "", /.+/);
+  assert.equal(purchase!.type, MovementType.EXPENSE);
+  assert.equal(purchase!.amount.toString(), "100");
+  assert.equal(purchase!.creditCardId, "card-1");
+  assert.equal(purchase!.cardPurchaseSplit?.nextMonthAmount.toString(), "100");
+  assert.equal(purchase!.cardPurchaseSplit?.nextTemplateSubcategoryId, null);
+  assert.deepEqual(purchase!.cardPurchaseSplit?.resolved, { status: "POCKET", resolutionMovementId: withdrawal!.id, resolvedAt: new Date("2026-05-10T00:00:00.000Z") });
+  assert.deepEqual(calls.find((call) => (call as string[])[0] === "tx.pockets.ensurePocketIsActive"), ["tx.pockets.ensurePocketIsActive", "pocket-1", "Bolsillo de origen"]);
+});
+
+test("recordExpense funded as external stores the record resolved with no movement (S11)", async () => {
+  const { ports, created } = createMovementPorts();
+
+  await createMovementUseCases(ports).recordExpense({ ...splitCardExpense, fundingSource: { type: "EXTERNAL" } });
+
+  const [purchase] = created as FundingCreate[];
+  assert.equal(created.length, 1);
+  assert.equal(purchase!.type, MovementType.EXPENSE);
+  assert.equal(purchase!.amount.toString(), "100");
+  assert.deepEqual(purchase!.cardPurchaseSplit?.resolved, { status: "EXTERNAL", resolutionMovementId: null, resolvedAt: new Date("2026-05-10T00:00:00.000Z") });
+  assert.equal(purchase!.cardPurchaseSplit?.nextMonthAmount.toString(), "100");
+});
+
+test("recordExpense with a funding source follows the S9 rules and stores nothing when refused", async () => {
+  const NOT_CARD = "El origen del dinero (bolsillo o externo) solo se puede elegir en compras con tarjeta de crédito.";
+  for (const fundingSource of [pocketFunding, { type: "EXTERNAL" as const }]) {
+    const fixture = createMovementPorts();
+    fixture.setPocketBalance(500);
+    const useCases = createMovementUseCases(fixture.ports);
+    await rejectsSplit(() => useCases.recordExpense({ ...splitCardExpense, paymentMethod: PaymentMethod.CASH, fundingSource }), 400, NOT_CARD);
+    await rejectsSplit(() => useCases.recordExpense({ ...splitCardExpense, creditCardId: null, fundingSource }), 400, NOT_CARD);
+    await rejectsSplit(() => useCases.recordExpense({ ...splitCardExpense, occurredAt: "2026-06-02", fundingSource }), 400, "La fecha del gasto debe estar dentro del mes vinculado.");
+    await rejectsSplit(() => useCases.recordExpense({ ...splitCardExpense, split: validSplit, fundingSource }), 400, "Elegí un solo origen: repartir entre meses o bolsillo/externo, no ambos.");
+    assert.deepEqual(fixture.created, []);
+  }
+});
+
+test("recordExpense funded from a pocket without enough funds is refused before anything is stored", async () => {
+  const fixture = createMovementPorts();
+  fixture.setPocketBalance(99);
+
+  await rejectsSplit(() => createMovementUseCases(fixture.ports).recordExpense({ ...splitCardExpense, fundingSource: pocketFunding }), 409, "Fondos insuficientes para este retiro del bolsillo.");
+
+  assert.deepEqual(fixture.created, []);
+});
+
+test("recordExpense refuses a pocket-funded purchase when the pocket is not active", async () => {
+  const fixture = createMovementPorts();
+  fixture.setPocketBalance(500);
+  fixture.setPocketInactive();
+
+  await rejectsSplit(() => createMovementUseCases(fixture.ports).recordExpense({ ...splitCardExpense, fundingSource: pocketFunding }), 404, "Bolsillo de origen no encontrado o inactivo.");
+
+  assert.deepEqual(fixture.created, []);
+});
+
+const fundedStored = (status: "POCKET" | "EXTERNAL") => ({
+  id: "expense-1", type: MovementType.EXPENSE, monthId: "month-1", occurredAt: new Date("2026-05-10T00:00:00.000Z"), amount: amount(100), creditCardId: "card-1", sourceSubcategoryId: "sub-market", paymentMethod: PaymentMethod.NON_CASH,
+  cardPurchaseSplit: { nextMonthAmount: amount(100), nextTemplateSubcategoryId: null, status, resolutionMovementId: status === "POCKET" ? "withdrawal-1" : null },
+});
+const FUNDING_LOCKED = "El origen del dinero se elige al registrar la compra: no se puede cambiar el monto, la fecha, la tarjeta ni el origen. Borrala y volvé a registrarla.";
+
+test("updateExpense refuses amount, date, card, payment method and source changes on a funded purchase", async () => {
+  for (const status of ["POCKET", "EXTERNAL"] as const) {
+    for (const change of [{ amount: 120 }, { occurredAt: "2026-05-11" }, { creditCardId: "card-2" }, { creditCardId: null }, { paymentMethod: PaymentMethod.CASH }, { split: validSplit }, { split: null }, { fundingSource: { type: "EXTERNAL" } }, { fundingSource: pocketFunding }]) {
+      const fixture = createMovementPorts();
+      fixture.setStoredExpense(fundedStored(status) as never);
+      await rejectsSplit(() => createMovementUseCases(fixture.ports).updateExpense({ ...splitCardExpense, expenseId: "expense-1", ...change } as never), 409, FUNDING_LOCKED);
+      assert.deepEqual(fixture.updated, []);
+    }
+  }
+});
+
+test("updateExpense still edits description and subcategory of a funded purchase and leaves the record untouched", async () => {
+  for (const status of ["POCKET", "EXTERNAL"] as const) {
+    const fixture = createMovementPorts();
+    fixture.setStoredExpense(fundedStored(status) as never);
+
+    await createMovementUseCases(fixture.ports).updateExpense({ ...splitCardExpense, expenseId: "expense-1", description: "Celular nuevo" } as never);
+
+    assert.equal(fixture.updated.length, 1);
+    assert.equal("cardPurchaseSplit" in (fixture.updated[0] as object), false);
+  }
+});
+
+test("deleteExpense removes a funded purchase and its pocket withdrawal; an external one only the purchase", async () => {
+  for (const status of ["POCKET", "EXTERNAL"] as const) {
+    const fixture = createMovementPorts();
+    fixture.setStoredExpense(fundedStored(status) as never);
+
+    await createMovementUseCases(fixture.ports).deleteExpense("month-1", "expense-1");
+
+    const deletes = fixture.calls.filter((call) => (call as string[])[0] === "tx.movements.delete");
+    assert.deepEqual(deletes, status === "POCKET" ? [["tx.movements.delete", "expense-1"], ["tx.movements.delete", "withdrawal-1"]] : [["tx.movements.delete", "expense-1"]]);
+    assert.deepEqual(fixture.statementChecks, [{ creditCardId: "card-1", occurredAt: new Date("2026-05-10T00:00:00.000Z") }]);
+  }
+});
+
+test("deleteExpense refuses a funded purchase once its statement has a payment and deletes nothing", async () => {
+  const fixture = createMovementPorts();
+  fixture.setStoredExpense(fundedStored("POCKET") as never);
+  fixture.setStatementHasPayments(true);
+
+  await rejectsSplit(() => createMovementUseCases(fixture.ports).deleteExpense("month-1", "expense-1"), 409, "El extracto de esta compra ya tiene pagos; no se puede borrar la compra.");
+
+  assert.equal(fixture.calls.some((call) => (call as string[])[0] === "tx.movements.delete"), false);
+});
+
+test("a split resolved from the next month is still locked: only a record funded at registration can be deleted", async () => {
+  // Same status POCKET and a withdrawal, but the deferred part is smaller than the purchase (a real split).
+  const fixture = createMovementPorts();
+  fixture.setStoredExpense({ ...fundedStored("POCKET"), cardPurchaseSplit: { ...fundedStored("POCKET").cardPurchaseSplit, nextMonthAmount: amount(40) } } as never);
+
+  await rejectsSplit(() => createMovementUseCases(fixture.ports).deleteExpense("month-1", "expense-1"), 409, LOCKED_DELETE);
+  await rejectsSplit(() => createMovementUseCases(fixture.ports).updateExpense({ ...splitCardExpense, expenseId: "expense-1", amount: 120 } as never), 409, LOCKED_EDIT);
+  assert.equal(fixture.calls.some((call) => (call as string[])[0] === "tx.movements.delete"), false);
 });
