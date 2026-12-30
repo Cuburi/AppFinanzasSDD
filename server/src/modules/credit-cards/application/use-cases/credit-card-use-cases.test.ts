@@ -84,7 +84,10 @@ const createInstallmentStub = (lines: StoredCreditCardInstallmentLine[] = []) =>
   return { installments };
 };
 
-const createStatementStore = () => {
+const createStatementStore = (pendingSplits: CreditCardPurchaseSplitPort = noPendingSplits) => {
+  /** Whether the statement row lock is held, and the lock state each pending-split read saw. */
+  let locked = false;
+  const readsWhileLocked: boolean[] = [];
   const rows: StoredCreditCardStatement[] = [];
   let sequence = 0;
   const copy = (row: StoredCreditCardStatement): StoredCreditCardStatement => structuredClone(row);
@@ -109,12 +112,17 @@ const createStatementStore = () => {
     async addPayment(_ownerId, statementId, payment, guard) {
       const row = rows.find((candidate) => candidate.id === statementId);
       if (!row) return null;
-      guard(copy(row));
+      locked = true;
+      try {
+        await guard(copy(row), { listPendingSplits: async (...args) => { readsWhileLocked.push(locked); return pendingSplits.listPendingInPeriod(...args); } });
+      } finally {
+        locked = false;
+      }
       row.payments.push({ id: `pay-${++sequence}`, ...payment });
       return copy(row);
     },
   };
-  return { statements, rows };
+  return { statements, rows, readsWhileLocked };
 };
 
 test("credit card use cases create, list, and get owner-scoped cards", async () => {
@@ -411,10 +419,10 @@ test("a statement with installments but no purchases has no consumos to pay", as
 test("a statement amount payment is refused while a purchase of the statement has a pending split part, and stores nothing (S6)", async () => {
   const { repository } = createRepositoryStub([buildCard("card-1")]);
   const { movementSummary } = createMovementSummaryStub({ "card-1:2026-05-16": 100_000 });
-  const { statements, rows } = createStatementStore();
   const queries: unknown[] = [];
   let pending = [{ splitId: "sp-1", movementId: "m-1", description: "TV", amount: 40_000, occurredAt: "2026-06-01" }];
   const purchaseSplits: CreditCardPurchaseSplitPort = { async listPendingInPeriod(...args) { queries.push(args); return pending; } };
+  const { statements, rows, readsWhileLocked } = createStatementStore(purchaseSplits);
   const useCases = createCreditCardUseCases({ purchaseSplits, creditCards: repository, movementSummary, statements, installments: createInstallmentStub().installments });
   const today = new Date("2026-07-10T12:00:00.000Z");
   const charged = (await useCases.listCurrentStatementSummaries("owner-1", today)).cards[0]!.closedStatement;
@@ -423,6 +431,7 @@ test("a statement amount payment is refused while a purchase of the statement ha
     error instanceof CreditCardStatementPaymentError && error.statusCode === 409 && error.message === "Esta compra tiene una parte pendiente del mes siguiente: abrí el mes siguiente y resolvela, o cubrila desde un bolsillo o como plata externa al pagar el extracto.");
   assert.equal(rows[0]!.payments.length, 0);
   assert.deepEqual(queries, [["card-1", charged.periodStart, charged.periodEnd], ["card-1", charged.periodStart, charged.periodEnd]]); // the view read, then the payment guard
+  assert.deepEqual(readsWhileLocked, [true]); // the guard reads the pending parts inside the locked unit of work, not before it
 
   pending = [];
   const paid = await useCases.registerStatementPayment("owner-1", charged.id, { amount: 10_000, paidAt: "2026-07-05", notes: null }, today);

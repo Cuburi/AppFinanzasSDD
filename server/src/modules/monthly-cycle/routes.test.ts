@@ -1409,3 +1409,39 @@ test("split resolutions replay with the same Idempotency-Key and store only defi
     server.close();
   }
 });
+
+test("split resolutions answer an unexpected failure with a generic 500 and release the Idempotency-Key, while parse errors are answered 400 and stored", async () => {
+  let applyCalls = 0;
+  let failing = true;
+  const server = createTestServer({
+    async applyCardPurchaseSplit() {
+      applyCalls += 1;
+      if (failing) throw new Error("could not serialize access due to concurrent update");
+      return month;
+    },
+  }, createMemoryIdempotencyStore());
+  const originalError = console.error;
+  console.error = () => {};
+
+  try {
+    const url = splitUrl(server, "apply");
+    const failed = await post(url, {}, "apply-boom");
+    assert.equal(failed.status, 500);
+    assert.deepEqual(await failed.json(), { message: "No se pudo resolver la parte pendiente. Intentá de nuevo." });
+
+    failing = false;
+    const retried = await post(url, {}, "apply-boom");
+    assert.equal(retried.status, 201);
+    assert.equal(applyCalls, 2);
+
+    const invalid = await post(url, { subcategoryId: "  " }, "apply-invalid");
+    assert.equal(invalid.status, 400);
+    const reused = await post(url, {}, "apply-invalid");
+    assert.equal(reused.status, 409);
+    assert.deepEqual(await reused.json(), { message: "Idempotency-Key ya se utilizó para una solicitud diferente." });
+    assert.equal(applyCalls, 2);
+  } finally {
+    console.error = originalError;
+    server.close();
+  }
+});

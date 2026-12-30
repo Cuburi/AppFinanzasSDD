@@ -97,6 +97,12 @@ test("pending parts of a split purchase: early statement payment, month resoluti
     await monthly.updateExpense({ ...editA1, description: "PA1 renombrada" });
     assert.equal((await prisma.movement.findUniqueOrThrow({ where: { id: pa1.id } })).description, "PA1 renombrada");
     assert.equal((await splitStatus(pa1.id)).status, "POCKET");
+    // A resolved split whose template subcategory is gone (deleted template, or EXTERNAL/POCKET) keeps description and subcategory editable (S7).
+    await prisma.cardPurchaseSplit.update({ where: { movementId: pa2.id }, data: { nextTemplateSubcategoryId: null } });
+    const editA2 = { ...editA1, expenseId: pa2.id, amount: 20_000, description: "PA2" };
+    await assert.rejects(() => monthly.updateExpense({ ...editA2, amount: 21_000 }), { statusCode: 409, message: "La parte del mes siguiente ya se resolvió; no se puede cambiar el monto, la fecha ni la tarjeta." });
+    await monthly.updateExpense({ ...editA2, description: "PA2 renombrada" });
+    assert.deepEqual([(await prisma.movement.findUniqueOrThrow({ where: { id: pa2.id } })).description, (await splitStatus(pa2.id)).status, (await splitStatus(pa2.id)).nextTemplateSubcategoryId], ["PA2 renombrada", "EXTERNAL", null]);
 
     // T1 gap: the statement has a payment now, so a split can no longer be added to its purchases.
     const editA3 = { ...editA1, expenseId: pa3.id, amount: 12_000, description: "PA3" };
@@ -174,6 +180,10 @@ test("pending parts of a split purchase: early statement payment, month resoluti
     assert.equal(afterPocket.pendingSplitsAmount, 8_000);
     assert.equal(await pocketBalance(), 70_000);
     assert.equal((await splitStatus(pb2.id)).status, "POCKET");
+    // The real clock is outside June 2098: the withdrawal and the resolution carry the month's first day, as applying does.
+    const pocketResolution = await splitStatus(pb2.id);
+    assert.equal(pocketResolution.resolvedAt?.toISOString(), "2098-06-01T00:00:00.000Z");
+    assert.equal((await prisma.movement.findUniqueOrThrow({ where: { id: pocketResolution.resolutionMovementId! } })).occurredAt.toISOString(), "2098-06-01T00:00:00.000Z");
     await assert.rejects(() => monthly.payCardPurchaseSplitFromPocket({ monthId: june.id, splitId: pb4.cardPurchaseSplit!.id, pocketId: "missing-pocket" }), { statusCode: 404 });
     assert.equal((await splitStatus(pb4.id)).status, "PENDING");
 

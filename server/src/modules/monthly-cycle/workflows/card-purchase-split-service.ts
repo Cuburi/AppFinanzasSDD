@@ -20,7 +20,7 @@ const resolutionDescription = (split: LockedCardPurchaseSplit) => `Parte del mes
 const isMonthAfter = (purchaseMonth: { year: number; month: number } | null, month: { year: number; month: number }) =>
   purchaseMonth !== null && (purchaseMonth.month === 12 ? month.year === purchaseMonth.year + 1 && month.month === 1 : month.year === purchaseMonth.year && month.month === purchaseMonth.month + 1);
 
-/** Applying dates the expense today when that day is inside the month, otherwise on the first day of the month. */
+/** Applying (or paying from a pocket) dates the operation today when that day is inside the month, otherwise on the first day of the month. */
 const applicationDay = (month: MonthRecord, today: string) =>
   isBusinessDateInMonth(today, month) ? today : `${String(month.year).padStart(4, "0")}-${String(month.month).padStart(2, "0")}-01`;
 
@@ -75,7 +75,7 @@ export const createCardPurchaseSplitOperations = (txPorts: TransactionPorts) => 
       if (!isMonthAfter(split.movement.month, month)) throw new CardPurchaseSplitRuleError(404, CARD_PURCHASE_SPLIT_NOT_IN_MONTH_MESSAGE);
       assertPending(split);
 
-      await withdrawFromPocket(split, input.pocketId, input.today);
+      await withdrawFromPocket(split, input.pocketId, applicationDay(month, input.today));
     },
 
     /** Statement payment: the part comes from a pocket, whether or not the next month is open. */

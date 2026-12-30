@@ -202,12 +202,13 @@ export const createCreditCardUseCases = ({
     const todayDay = businessToday(todayInstant);
     const before = await statements.findByIdForOwner(ownerId, statementId);
     if (!before) throw new CreditCardStatementNotFoundError();
-    // S6: an amount payment cannot cover a purchase whose next-month part is still pending (only an item payment can resolve it with the payment).
-    if ((await purchaseSplits.listPendingInPeriod(before.creditCardId, before.periodStart, before.periodEnd)).length > 0) throw new CreditCardStatementPaymentError(PENDING_SPLIT_MESSAGE);
     // Without installments the cap means what it meant in v1.0, so the v1.0 message stays.
     const hasInstallments = before.includesInstallments && (await installments.listInstallmentsByCutoffs(before.creditCardId, [before.cutoffDate])).length > 0;
     const overpaymentMessage = hasInstallments ? "El pago supera el saldo pendiente de compras del extracto." : "El pago supera el saldo pendiente del extracto.";
-    const updated = await statements.addPayment(ownerId, statementId, { amount: input.amount, paidAt: input.paidAt, notes: input.notes }, (current) => {
+    const updated = await statements.addPayment(ownerId, statementId, { amount: input.amount, paidAt: input.paidAt, notes: input.notes }, async (current, context) => {
+      // S6: an amount payment cannot cover a purchase whose next-month part is still pending (only an item payment can resolve it with the payment).
+      // Read inside the locked unit of work so a split registered meanwhile cannot slip past the check.
+      if ((await context.listPendingSplits(current.creditCardId, current.periodStart, current.periodEnd)).length > 0) throw new CreditCardStatementPaymentError(PENDING_SPLIT_MESSAGE);
       // v1.0 amount payments only cover the single purchases; installments are paid per item.
       if (toCents(current.amount) === 0) throw new CreditCardStatementPaymentError("Este extracto no tiene consumos para pagar.");
       const { purchasesRemainingAmount } = summarizeStatement({ purchasesAmount: current.amount, dueDate: current.dueDate, today: todayDay, payments: current.payments, installments: [] });

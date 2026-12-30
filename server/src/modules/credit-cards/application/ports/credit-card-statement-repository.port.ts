@@ -1,3 +1,5 @@
+import type { PendingPurchaseSplit } from "./credit-card-purchase-split.port.js";
+
 export type StoredCreditCardStatementPayment = {
   id: string;
   amount: number;
@@ -32,6 +34,11 @@ export type NewCreditCardStatement = Omit<StoredCreditCardStatement, "id" | "pay
 
 export type NewCreditCardStatementPayment = Omit<StoredCreditCardStatementPayment, "id">;
 
+/** Reads available to a payment guard, executed with the payment's transaction client after the statement is locked. */
+export type StatementPaymentGuardContext = {
+  listPendingSplits(creditCardId: string, periodStart: string, periodEnd: string): Promise<PendingPurchaseSplit[]>;
+};
+
 export type CreditCardStatementRepository = {
   /** Returns the stored statement for (card, cutoff), creating it (with includesInstallments=true) with `statement.amount` only when missing. */
   findOrCreate(statement: NewCreditCardStatement): Promise<StoredCreditCardStatement>;
@@ -41,13 +48,14 @@ export type CreditCardStatementRepository = {
   /** Newest cutoff first. */
   listByCard(creditCardId: string): Promise<StoredCreditCardStatement[]>;
   /**
-   * Runs `guard` against the statement as it is under a row lock, then stores the payment.
+   * Runs `guard` against the statement as it is under a row lock, then stores the payment, all in one transaction.
+   * The guard gets the statement and a context that reads inside that same transaction. It may be async.
    * Returns null when the statement does not exist for the owner; a throwing guard stores nothing.
    */
   addPayment(
     ownerId: string,
     statementId: string,
     payment: NewCreditCardStatementPayment,
-    guard: (statement: StoredCreditCardStatement) => void,
+    guard: (statement: StoredCreditCardStatement, context: StatementPaymentGuardContext) => void | Promise<void>,
   ): Promise<StoredCreditCardStatement | null>;
 };
