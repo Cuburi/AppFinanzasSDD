@@ -55,6 +55,16 @@ export type CreditCardStatementPurchaseView = {
   paid: boolean;
 };
 
+/** The pending next-month part of a split card purchase of a statement; `splitId` is what an item payment resolves (S8). */
+export type CreditCardStatementPendingSplitView = {
+  splitId: string;
+  /** The card expense that was split. */
+  movementId: string;
+  description: string | null;
+  /** Amount of the part still owed for the next month. */
+  amount: number;
+};
+
 /** A stored (frozen) closed statement with its payment situation. */
 export type CreditCardStoredStatementView = CreditCardStatementBucketView & {
   id: string;
@@ -68,6 +78,8 @@ export type CreditCardStoredStatementView = CreditCardStatementBucketView & {
   remainingAmount: number;
   status: CreditCardStatementStatus;
   payments: CreditCardStatementPaymentView[];
+  /** Pending next-month parts of split purchases of this statement; the payment must resolve them (S6/S8). */
+  pendingSplits: CreditCardStatementPendingSplitView[];
 };
 
 /** Total card debt (S8) shown next to the closed statement's paid-in-full status. */
@@ -104,10 +116,15 @@ export type InstallmentPaymentSourceInput =
   | { type: "POCKET"; pocketId: string }
   | { type: "EXTERNAL" };
 
+/** How the pending next-month part of a split purchase is covered by a statement payment (S8): from a pocket or with money outside the app. */
+export type PendingSplitResolutionSource = Exclude<InstallmentPaymentSourceInput, { type: "CURRENT_MONTH" }>;
+
 export type RegisterItemPaymentInput = {
   paidAt: string;
   purchaseMovementIds: string[];
   installments: Array<{ installmentId: string; source: InstallmentPaymentSourceInput }>;
+  /** Pending parts of split card purchases of the statement that this payment resolves; every pending part of the statement must be listed. */
+  pendingSplits?: Array<{ splitId: string; source: PendingSplitResolutionSource }>;
 };
 
 export type PayOffInstallmentPurchaseInput = {

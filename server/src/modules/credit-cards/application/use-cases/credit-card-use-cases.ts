@@ -13,6 +13,7 @@ import type {
   UpdateCreditCardInput,
 } from "../../shared/types.js";
 import type { CreditCardInstallmentRepository, StoredCreditCardInstallmentLine } from "../ports/credit-card-installment-repository.port.js";
+import type { CreditCardPurchaseSplitPort, PendingPurchaseSplit } from "../ports/credit-card-purchase-split.port.js";
 import type { CreditCardMovementSummaryPort } from "../ports/credit-card-movement-summary.port.js";
 import type { CreditCardRepository } from "../ports/credit-card-repository.port.js";
 import type { CreditCardStatementRepository, StoredCreditCardStatement, StoredStatementPurchase } from "../ports/credit-card-statement-repository.port.js";
@@ -46,6 +47,8 @@ export class CreditCardStatementPaymentError extends Error {
   }
 }
 
+export const PENDING_SPLIT_MESSAGE = "Esta compra tiene una parte pendiente del mes siguiente: abrí el mes siguiente y resolvela, o cubrila desde un bolsillo o como plata externa al pagar el extracto.";
+
 /** Statement periods and statuses use the Bogotá business day, not the UTC date of the server clock. */
 const businessToday = (today?: Date) => todayInBogota(today);
 
@@ -58,6 +61,7 @@ export const toStoredStatementView = (
   today: string,
   cutoffLines: StoredCreditCardInstallmentLine[],
   purchases: StoredStatementPurchase[],
+  pendingSplits: PendingPurchaseSplit[] = [],
 ): CreditCardStoredStatementView => {
   const lines = statement.includesInstallments ? cutoffLines.filter((line) => line.cutoffDate === statement.cutoffDate) : [];
   const summary = summarizeStatement({ purchasesAmount: statement.amount, dueDate: statement.dueDate, today, payments: statement.payments, installments: lines });
@@ -79,6 +83,7 @@ export const toStoredStatementView = (
     remainingAmount: summary.remainingAmount,
     status: summary.status,
     payments: statement.payments.map((payment) => ({ ...payment })),
+    pendingSplits: pendingSplits.map(({ splitId, movementId, description, amount }) => ({ splitId, movementId, description, amount })),
   };
 };
 
@@ -111,11 +116,13 @@ export const createCreditCardUseCases = ({
   movementSummary,
   statements,
   installments,
+  purchaseSplits,
 }: {
   creditCards: CreditCardRepository;
   movementSummary: CreditCardMovementSummaryPort;
   statements: CreditCardStatementRepository;
   installments: CreditCardInstallmentRepository;
+  purchaseSplits: CreditCardPurchaseSplitPort;
 }) => ({
   async listCreditCards(ownerId: string, filter: CreditCardListFilter) {
     return { cards: (await creditCards.findAllByOwner(ownerId, filter)).map(toCreditCardView) };
@@ -153,7 +160,7 @@ export const createCreditCardUseCases = ({
       });
       const cutoffs = [periods.inProgressCycle.cutoffDate, ...(stored.includesInstallments ? [stored.cutoffDate] : [])];
       const lines = await installments.listInstallmentsByCutoffs(card.id, cutoffs);
-      const closedStatement = toStoredStatementView(stored, todayDay, lines, await statements.listPurchases(card.id, stored.periodStart, stored.periodEnd));
+      const closedStatement = toStoredStatementView(stored, todayDay, lines, await statements.listPurchases(card.id, stored.periodStart, stored.periodEnd), await purchaseSplits.listPendingInPeriod(card.id, stored.periodStart, stored.periodEnd));
       const debt = summarizeCardDebt({
         closedRemainingAmount: closedStatement.remainingAmount,
         closedStatus: closedStatement.status,
@@ -185,7 +192,7 @@ export const createCreditCardUseCases = ({
     const lines = await installments.listInstallmentsByCutoffs(card.id, stored.filter((statement) => statement.includesInstallments).map((statement) => statement.cutoffDate));
     const views: CreditCardStoredStatementView[] = [];
     for (const statement of stored) {
-      views.push(toStoredStatementView(statement, todayDay, lines, await statements.listPurchases(card.id, statement.periodStart, statement.periodEnd)));
+      views.push(toStoredStatementView(statement, todayDay, lines, await statements.listPurchases(card.id, statement.periodStart, statement.periodEnd), await purchaseSplits.listPendingInPeriod(card.id, statement.periodStart, statement.periodEnd)));
     }
     return { creditCardId: card.id, statements: views };
   },
@@ -195,6 +202,8 @@ export const createCreditCardUseCases = ({
     const todayDay = businessToday(todayInstant);
     const before = await statements.findByIdForOwner(ownerId, statementId);
     if (!before) throw new CreditCardStatementNotFoundError();
+    // S6: an amount payment cannot cover a purchase whose next-month part is still pending (only an item payment can resolve it with the payment).
+    if ((await purchaseSplits.listPendingInPeriod(before.creditCardId, before.periodStart, before.periodEnd)).length > 0) throw new CreditCardStatementPaymentError(PENDING_SPLIT_MESSAGE);
     // Without installments the cap means what it meant in v1.0, so the v1.0 message stays.
     const hasInstallments = before.includesInstallments && (await installments.listInstallmentsByCutoffs(before.creditCardId, [before.cutoffDate])).length > 0;
     const overpaymentMessage = hasInstallments ? "El pago supera el saldo pendiente de compras del extracto." : "El pago supera el saldo pendiente del extracto.";

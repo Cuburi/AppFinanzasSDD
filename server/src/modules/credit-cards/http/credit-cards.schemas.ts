@@ -5,6 +5,7 @@ import type {
   InstallmentPaymentSourceInput,
   InstallmentPurchaseInput,
   PayOffInstallmentPurchaseInput,
+  PendingSplitResolutionSource,
   RegisterItemPaymentInput,
   RegisterStatementPaymentInput,
   UpdateCreditCardInput,
@@ -157,18 +158,35 @@ const readInstallmentItems = (value: unknown): RegisterItemPaymentInput["install
   });
 };
 
+const SPLIT_SOURCE_MESSAGE = "La fuente de la parte pendiente debe ser POCKET o EXTERNAL.";
+
+const readPendingSplitItems = (value: unknown): NonNullable<RegisterItemPaymentInput["pendingSplits"]> => {
+  if (value === undefined) return [];
+  if (!Array.isArray(value)) throw new Error("Las partes pendientes a resolver deben ser una lista.");
+  return value.map((item) => {
+    const raw = item && typeof item === "object" ? (item as { splitId?: unknown; source?: unknown }) : {};
+    const splitId = readText(raw.splitId, "Parte pendiente a resolver");
+    const source = raw.source && typeof raw.source === "object" ? (raw.source as { type?: unknown; pocketId?: unknown }) : {};
+    if (source.type === "EXTERNAL") return { splitId, source: { type: "EXTERNAL" } as PendingSplitResolutionSource };
+    if (source.type === "POCKET") return { splitId, source: { type: "POCKET", pocketId: readText(source.pocketId, "Bolsillo") } as PendingSplitResolutionSource };
+    throw new Error(SPLIT_SOURCE_MESSAGE);
+  });
+};
+
 const hasDuplicates = (values: string[]) => new Set(values).size !== values.length;
 
 export const parseRegisterItemPaymentInput = (payload: unknown): RegisterItemPaymentInput => {
   if (!payload || typeof payload !== "object") throw new Error("Se requieren los datos del pago por ítems.");
-  const raw = payload as { paidAt?: unknown; purchaseMovementIds?: unknown; installments?: unknown };
+  const raw = payload as { paidAt?: unknown; purchaseMovementIds?: unknown; installments?: unknown; pendingSplits?: unknown };
   const paidAt = parseBusinessDate(raw.paidAt, "La fecha del pago");
   const purchaseMovementIds = readPurchaseMovementIds(raw.purchaseMovementIds);
   const installments = readInstallmentItems(raw.installments);
+  const pendingSplits = readPendingSplitItems(raw.pendingSplits);
   if (purchaseMovementIds.length === 0 && installments.length === 0) throw new Error("Selecciona al menos una compra o una cuota para pagar.");
   if (hasDuplicates(purchaseMovementIds)) throw new Error("Hay compras repetidas en el pago.");
   if (hasDuplicates(installments.map((item) => item.installmentId))) throw new Error("Hay cuotas repetidas en el pago.");
-  return { paidAt, purchaseMovementIds, installments };
+  if (hasDuplicates(pendingSplits.map((item) => item.splitId))) throw new Error("Hay partes pendientes repetidas en el pago.");
+  return { paidAt, purchaseMovementIds, installments, ...(pendingSplits.length > 0 ? { pendingSplits } : {}) };
 };
 
 export const parsePayOffInstallmentPurchaseInput = (payload: unknown): PayOffInstallmentPurchaseInput => {
