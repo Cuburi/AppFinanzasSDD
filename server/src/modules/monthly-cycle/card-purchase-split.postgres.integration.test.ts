@@ -83,7 +83,11 @@ test("a split card purchase counts only its current part in the month while the 
     const changed = await service.updateExpense({ ...edit, split: { nextMonthAmount: 70_000, nextSubcategoryId: hogar!.id } });
     assert.equal(changed.availableMoney, 900_000 - 30_000);
     assert.equal(Number((await prisma.cardPurchaseSplit.findUniqueOrThrow({ where: { movementId: splitId } })).nextMonthAmount), 70_000);
-    const removed = await service.updateExpense(edit);
+    // An edit that does not mention the split keeps it; only an explicit null removes it.
+    const kept = await service.updateExpense({ ...edit, description: "Solo cambia la descripción" });
+    assert.equal(kept.availableMoney, 900_000 - 30_000);
+    assert.equal(await prisma.cardPurchaseSplit.count({ where: { movementId: splitId } }), 1);
+    const removed = await service.updateExpense({ ...edit, split: null });
     assert.equal(removed.availableMoney, 800_000);
     assert.equal(await prisma.cardPurchaseSplit.count({ where: { movementId: splitId } }), 0);
     assert.equal(await summary.sumExpensesByCardInWindow(window), 200_000);

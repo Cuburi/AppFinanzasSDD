@@ -691,7 +691,8 @@ test("updateExpense changes, removes or leaves the pending split of a card purch
   };
 
   assert.equal((await run({ split: { nextMonthAmount: 30, nextSubcategoryId: "tpl-next" } })).cardPurchaseSplit?.nextMonthAmount.toString(), "30");
-  assert.equal((await run({})).cardPurchaseSplit, null);
+  // An edit that does not mention the split (e.g. the description) keeps it; only an explicit null removes it.
+  assert.equal("cardPurchaseSplit" in (await run({ description: "Renamed" })), false);
   assert.equal((await run({ split: null })).cardPurchaseSplit, null);
   const { cardPurchaseSplit: _omit, ...withoutSplit } = stored;
   assert.equal("cardPurchaseSplit" in (await run({}, withoutSplit)), false);
@@ -713,3 +714,15 @@ test("updateExpense validates the split rules and refuses a split that is no lon
   await rejectsSplit(() => useCases.updateExpense({ ...splitCardExpense, expenseId: "expense-1", split: validSplit }), 409, "La parte del mes siguiente ya se resolvió; no se puede cambiar el reparto.");
   assert.equal(fixture.updated.length, 0);
 });
+
+test("updateExpense keeps a pending split only while the edited purchase can still carry it", async () => {
+  const stored = { id: "expense-1", type: MovementType.EXPENSE, monthId: "month-1", occurredAt: new Date("2026-05-10T00:00:00.000Z"), amount: amount(100), creditCardId: "card-1",
+    cardPurchaseSplit: { nextMonthAmount: amount(40), nextTemplateSubcategoryId: "tpl-next", status: "PENDING" as const } };
+  for (const change of [{ paymentMethod: PaymentMethod.CASH, creditCardId: null }, { amount: 40 }]) {
+    const fixture = createMovementPorts();
+    fixture.setStoredExpense(stored as never);
+    await assert.rejects(() => createMovementUseCases(fixture.ports).updateExpense({ ...splitCardExpense, expenseId: "expense-1", ...change } as never), { statusCode: 400 });
+    assert.deepEqual(fixture.updated, []);
+  }
+});
+

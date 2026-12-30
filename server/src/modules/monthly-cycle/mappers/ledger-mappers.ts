@@ -1,5 +1,6 @@
 import { MovementType, PaymentMethod } from "../application/monthly-cycle-types.js";
 import type { MonthlyLedgerEntryView, MonthlyLedgerView } from "../dto/index.js";
+import { currentMonthExpenseAmount } from "../shared/card-purchase-split.js";
 import { decimalToNumber } from "../shared/money.js";
 import type { MonthRecord } from "../shared/service-types.js";
 
@@ -12,6 +13,9 @@ const effects = (availableMoney: number, cashBalance: number, subcategoryAvailab
 const systemTypes = new Set<MovementType>([MovementType.CASH_CARRYOVER_IN, MovementType.SURPLUS_TO_POCKET_ON_CLOSE, MovementType.DEFICIT_COVER_FROM_SUBCATEGORY, MovementType.DEFICIT_COVER_FROM_POCKET]);
 const ranks: Record<Entry["eventType"], number> = { OPENING_BALANCE: -1, MONTHLY_INCOME: 0, CASH_EXPENSE: 1, NON_CASH_EXPENSE: 2, CASH_WITHDRAWAL: 3, POCKET_DEPOSIT_FROM_SUBCATEGORY: 4, POCKET_DEPOSIT_FROM_AVAILABLE: 5, CASH_CARRYOVER: 6, CLOSURE_SURPLUS: 7, DEFICIT_RESOLUTION: 8 };
 
+// A split card purchase keeps its full amount but only its current part affects this month (the rest is deferred).
+const currentPart = (movement: Movement) => currentMonthExpenseAmount(movement);
+
 const mapMovement = (movement: Movement): Entry | null => {
   const amount = decimalToNumber(movement.amount);
   const base = { entryKey: movement.id ?? "", occurredAt: businessDateFromPrisma(movement.occurredAt ?? new Date(0)), amount, metadata: { description: movement.description ?? null, paymentMethod: movement.paymentMethod ?? null, isSystemEvent: systemTypes.has(movement.type) } };
@@ -19,7 +23,7 @@ const mapMovement = (movement: Movement): Entry | null => {
     case MovementType.EXPENSE:
       return movement.paymentMethod === PaymentMethod.CASH
         ? { ...base, eventType: "CASH_EXPENSE", direction: "OUTFLOW", source: entity("CASH", null), destination: entity("EXPENSE", movement.sourceSubcategoryId), balanceEffects: effects(0, -amount, movement.sourceSubcategoryId ? -amount : 0, 0) }
-        : { ...base, eventType: "NON_CASH_EXPENSE", direction: "OUTFLOW", source: entity("SUBCATEGORY", movement.sourceSubcategoryId), destination: entity("EXPENSE", null), balanceEffects: effects(-amount, 0, movement.sourceSubcategoryId ? -amount : 0, 0) };
+        : { ...base, eventType: "NON_CASH_EXPENSE", direction: "OUTFLOW", source: entity("SUBCATEGORY", movement.sourceSubcategoryId), destination: entity("EXPENSE", null), balanceEffects: effects(-currentPart(movement), 0, movement.sourceSubcategoryId ? -currentPart(movement) : 0, 0) };
     case MovementType.CASH_WITHDRAWAL:
       return { ...base, eventType: "CASH_WITHDRAWAL", direction: "TRANSFER", source: entity("MONTH", movement.monthId ?? null), destination: entity("CASH", null), balanceEffects: effects(-amount, amount, 0, 0) };
     case MovementType.POCKET_DEPOSIT_FROM_SUBCATEGORY:

@@ -132,6 +132,10 @@ export const createMovementService = (dependencies: MonthlyCycleWorkflowDependen
         const existingSplit = existingExpense.cardPurchaseSplit ?? null;
         if (existingSplit && existingSplit.status !== "PENDING") throw new DomainError(409, CARD_PURCHASE_SPLIT_RESOLVED_MESSAGE);
         const cardPurchaseSplit = await prepareSplit(txPorts, input);
+        // An edit that does not mention the split keeps it, as long as the edited purchase can still carry it.
+        if (input.split === undefined && existingSplit) {
+          prepareCardPurchaseSplit(input, { nextMonthAmount: Number(existingSplit.nextMonthAmount.toString()), nextSubcategoryId: existingSplit.nextTemplateSubcategoryId ?? "" });
+        }
 
         const movementsWithoutCurrentExpense = existingMonth.movements.filter((movement) => movement.id !== existingExpense.id);
         if (input.paymentMethod === PaymentMethod.CASH && calculateCashBalance(movementsWithoutCurrentExpense) < input.amount) {
@@ -150,7 +154,7 @@ export const createMovementService = (dependencies: MonthlyCycleWorkflowDependen
           paymentMethod: input.paymentMethod,
           sourceSubcategoryId: input.sourceSubcategoryId,
           creditCardId: input.creditCardId ?? null,
-          ...(cardPurchaseSplit ? { cardPurchaseSplit } : existingSplit ? { cardPurchaseSplit: null } : {}),
+          ...(cardPurchaseSplit ? { cardPurchaseSplit } : input.split === null && existingSplit ? { cardPurchaseSplit: null } : {}),
         });
 
         return txPorts.months.findById(input.monthId);

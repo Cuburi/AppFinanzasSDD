@@ -16,7 +16,7 @@ export type RecordExpenseInput = {
   occurredAt: string;
   paymentMethod: PaymentMethod;
   creditCardId?: string | null;
-  /** Omitted or null: no split (on update, it removes an existing pending split). */
+  /** Omitted: no split on record; on update it keeps an existing pending split. null on update removes it. */
   split?: CardPurchaseSplitInput | null;
 };
 

@@ -5,6 +5,7 @@ import { MonthStatus, MovementType, PaymentMethod, Prisma } from "../../../lib/p
 import type { MonthRecord } from "../shared/service-types.js";
 import { mapExpenseHistory, mapMonth } from "./monthly-cycle-mappers.js";
 import { mapBasicReport } from "./report-mappers.js";
+import { mapMonthlyLedger } from "./ledger-mappers.js";
 
 const amount = (value: number) => new Prisma.Decimal(value.toFixed(2));
 
@@ -49,3 +50,15 @@ test("the basic report spends only the current part of a split purchase", () => 
   assert.equal(report.summary.totalSpentNonCash, 60);
   assert.equal(report.topSpendingSubcategories[0].amount, 60);
 });
+
+test("the ledger effects of a split purchase reconcile with the month Disponible", () => {
+  const view = mapMonth(month);
+  const entries = mapMonthlyLedger(month, true).entries;
+  const entry = entries.find((e) => e.entryKey === "expense-1")!;
+
+  assert.equal(entry.amount, 100);
+  assert.equal(entry.balanceEffects.availableMoney, -60);
+  assert.equal(entry.balanceEffects.subcategoryAvailable, -60);
+  assert.equal(entries.reduce((sum, e) => sum + e.balanceEffects.availableMoney, 0), view.availableMoney);
+});
+
