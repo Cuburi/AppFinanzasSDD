@@ -27,8 +27,8 @@ export const CARD_PURCHASE_SPLIT_RESOLVED_MESSAGE = "La parte del mes siguiente 
  */
 export const prepareCardPurchaseSplit = (
   expense: { amount: number; paymentMethod: string; creditCardId?: string | null },
-  split: { nextMonthAmount: number; nextSubcategoryId: string },
-): { nextMonthAmount: MonthlyCycleMoney; nextTemplateSubcategoryId: string } => {
+  split: { nextMonthAmount: number; nextSubcategoryId?: string | null },
+): { nextMonthAmount: MonthlyCycleMoney; nextTemplateSubcategoryId: string | null } => {
   if (expense.paymentMethod !== "NON_CASH" || !expense.creditCardId) {
     throw new DomainError(400, CARD_PURCHASE_SPLIT_NOT_CARD_MESSAGE);
   }
@@ -41,7 +41,7 @@ export const prepareCardPurchaseSplit = (
     throw new DomainError(400, "La parte de este mes debe ser mayor que cero: el monto del mes siguiente debe ser menor que el total de la compra.");
   }
 
-  return { nextMonthAmount: decimal(nextMonthAmount), nextTemplateSubcategoryId: split.nextSubcategoryId };
+  return { nextMonthAmount: decimal(nextMonthAmount), nextTemplateSubcategoryId: split.nextSubcategoryId ?? null };
 };
 
 /** Closing the month that carries pending parts of last month's split purchases is refused (S6). */

@@ -39,6 +39,12 @@ describe("card purchase split API", () => {
     });
   });
 
+  it("applies a pending part uncategorized with an explicit null subcategory", async () => {
+    await api.applyCardPurchaseSplit("month-2", "split-1", { subcategoryId: null }, { idempotencyKey: "apply-null" });
+
+    expect(JSON.parse((vi.mocked(fetch).mock.calls.at(-1)![1] as RequestInit).body as string)).toEqual({ subcategoryId: null });
+  });
+
   it("pays a pending part from a pocket with an Idempotency-Key", async () => {
     await api.payCardPurchaseSplitFromPocket("month-2", "split-1", { pocketId: "pocket-1" }, { idempotencyKey: "pocket-key" });
 

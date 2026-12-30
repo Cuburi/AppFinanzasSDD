@@ -204,7 +204,7 @@ describe("ActiveMonthPage card purchase split", () => {
       await user.click(within(form).getByLabelText("Repartir entre meses"));
 
       const select = await within(form).findByLabelText("Subcategoría del mes siguiente");
-      await waitFor(() => expect(within(select).getAllByRole("option").map((option) => option.textContent)).toEqual(["Elegí la subcategoría", "Hogar / Mercado", "Hogar / Ocio"]));
+      await waitFor(() => expect(within(select).getAllByRole("option").map((option) => option.textContent)).toEqual(["Sin categoría", "Hogar / Mercado", "Hogar / Ocio"]));
       await user.selectOptions(select, "tpl-fun");
       await user.clear(within(form).getByLabelText("Este mes"));
       await user.type(within(form).getByLabelText("Este mes"), "70000");
@@ -229,9 +229,6 @@ describe("ActiveMonthPage card purchase split", () => {
       await user.click(within(form).getByLabelText("Repartir entre meses"));
       await within(form).findByRole("option", { name: "Hogar / Ocio" });
 
-      await user.click(within(form).getByRole("button", { name: "Registrar gasto" }));
-      expect(await screen.findByText("Elegí la subcategoría del mes siguiente.")).toBeInTheDocument();
-
       await user.selectOptions(within(form).getByLabelText("Subcategoría del mes siguiente"), "tpl-fun");
       await user.clear(within(form).getByLabelText("Este mes"));
       await user.type(within(form).getByLabelText("Este mes"), "100000");
@@ -242,6 +239,25 @@ describe("ActiveMonthPage card purchase split", () => {
       await user.click(within(form).getByRole("button", { name: "Registrar gasto" }));
       expect(await screen.findByText("La parte de este mes debe ser mayor que cero.")).toBeInTheDocument();
       expect(apiMock.recordExpense).not.toHaveBeenCalled();
+    });
+
+    it("registers a split without next-month subcategory by default: no validation error, the request omits nextSubcategoryId (S3, L19)", async () => {
+      const user = userEvent.setup();
+      render(<ActiveMonthPage />);
+      const form = await expenseForm();
+      await fillCardExpense(user, form, "100000");
+      await user.click(within(form).getByLabelText("Repartir entre meses"));
+      const select = await within(form).findByLabelText("Subcategoría del mes siguiente");
+      await within(form).findByRole("option", { name: "Hogar / Ocio" });
+      expect(select).toHaveValue("");
+      expect(within(select).getAllByRole("option")[0]).toHaveTextContent("Sin categoría");
+      await user.click(within(form).getByRole("button", { name: "Registrar gasto" }));
+
+      await waitFor(() => expect(apiMock.recordExpense).toHaveBeenCalledTimes(1));
+      const sent = apiMock.recordExpense.mock.calls[0]![0] as { split: Record<string, unknown> };
+      expect(sent.split).toEqual({ nextMonthAmount: 50000 });
+      expect("nextSubcategoryId" in sent.split).toBe(false);
+      expect(screen.queryByText("Elegí la subcategoría del mes siguiente.")).not.toBeInTheDocument();
     });
 
     it("tells the user when the Template could not be loaded", async () => {
@@ -289,8 +305,16 @@ describe("ActiveMonthPage card purchase split", () => {
       render(<ActiveMonthPage />);
       const ledger = await screen.findByRole("region", { name: "Movimientos del mes" });
 
-      const row = (await within(ledger).findByText("$60.000 COP este mes · $40.000 COP en enero (subcategoría por elegir)")).closest("article")!;
+      const row = (await within(ledger).findByText("$60.000 COP este mes · $40.000 COP en enero (Sin categoría)")).closest("article")!;
       expect(within(row).getByText(label)).toBeInTheDocument();
+    });
+
+    it("labels a next part without subcategory as (Sin categoría)", async () => {
+      apiMock.getExpenseHistory.mockResolvedValue([splitExpense("PENDING", null), cardExpense]);
+      render(<ActiveMonthPage />);
+      const ledger = await screen.findByRole("region", { name: "Movimientos del mes" });
+
+      expect(await within(ledger).findByText("$60.000 COP este mes · $40.000 COP en enero (Sin categoría)")).toBeInTheDocument();
     });
   });
 
@@ -395,7 +419,7 @@ describe("ActiveMonthPage card purchase split", () => {
       expect(first).toHaveTextContent("$40.000 COP");
       expect(first).toHaveTextContent("Ocio");
       expect(first).toHaveTextContent(formatBusinessDate("2026-12-10", { day: "numeric", month: "short", year: "numeric" }));
-      expect(within(banner).getByRole("group", { name: "Parte pendiente de Lavadora" })).toHaveTextContent("Elegí la subcategoría al aplicar");
+      expect(within(banner).getByRole("group", { name: "Parte pendiente de Lavadora" })).toHaveTextContent("Sin categoría");
       const summary = screen.getByRole("region", { name: "Resumen financiero" });
       expect(banner.compareDocumentPosition(summary) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     });
@@ -433,7 +457,7 @@ describe("ActiveMonthPage card purchase split", () => {
       await waitFor(() => expect(screen.queryByRole("region", { name: "Partes pendientes del mes anterior" })).not.toBeInTheDocument());
     });
 
-    it("requires choosing the subcategory when none matches and lets the user change it", async () => {
+    it("proposes Sin categoría when none matches, never requires a subcategory, and the user can still pick one (S3, L19)", async () => {
       apiMock.getActiveMonth.mockResolvedValue(monthWithPending([pending({ subcategory: null })]));
       apiMock.applyCardPurchaseSplit.mockResolvedValue(month);
       const user = userEvent.setup();
@@ -441,11 +465,21 @@ describe("ActiveMonthPage card purchase split", () => {
       const row = await screen.findByRole("group", { name: "Parte pendiente de Nevera" });
       await user.click(within(row).getByRole("button", { name: "Aplicar" }));
 
-      expect(within(row).getByLabelText("Subcategoría de este mes")).toHaveValue("");
+      const select = within(row).getByLabelText("Subcategoría de este mes");
+      expect(select).toHaveValue("");
+      expect(within(select).getAllByRole("option")[0]).toHaveTextContent("Sin categoría");
       await user.click(within(row).getByRole("button", { name: "Confirmar" }));
-      expect(await within(row).findByText("Elegí la subcategoría de este mes donde aplicar la parte.")).toBeInTheDocument();
-      expect(apiMock.applyCardPurchaseSplit).not.toHaveBeenCalled();
+      await waitFor(() => expect(apiMock.applyCardPurchaseSplit).toHaveBeenCalledWith("month-1", "split-1", { subcategoryId: null }, expect.anything()));
+      expect(screen.queryByText("Elegí la subcategoría de este mes donde aplicar la parte.")).not.toBeInTheDocument();
+      expect(await screen.findByText("Parte de Nevera aplicada sin categoría.")).toBeInTheDocument();
+    });
 
+    it("lets the user switch the mapped subcategory to Sin categoría or to another one", async () => {
+      apiMock.applyCardPurchaseSplit.mockResolvedValue(month);
+      const user = userEvent.setup();
+      render(<ActiveMonthPage />);
+      const row = await screen.findByRole("group", { name: "Parte pendiente de Nevera" });
+      await user.click(within(row).getByRole("button", { name: "Aplicar" }));
       await user.selectOptions(within(row).getByLabelText("Subcategoría de este mes"), "sub-food");
       await user.click(within(row).getByRole("button", { name: "Confirmar" }));
       await waitFor(() => expect(apiMock.applyCardPurchaseSplit).toHaveBeenCalledWith("month-1", "split-1", { subcategoryId: "sub-food" }, expect.anything()));

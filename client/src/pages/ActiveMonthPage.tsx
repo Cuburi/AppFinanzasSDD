@@ -523,11 +523,8 @@ export const ActiveMonthPage = () => {
           setExpenseFeedback({ kind: "error", text: "La parte del mes siguiente debe ser mayor que cero: lo de este mes debe ser menor que el total de la compra." });
           return;
         }
-        if (splitSubcategoryId === "") {
-          setExpenseFeedback({ kind: "error", text: "Elegí la subcategoría del mes siguiente." });
-          return;
-        }
-        split = { nextMonthAmount: splitNextAmount, nextSubcategoryId: splitSubcategoryId };
+        // Sin categoría (empty) omits the subcategory: the next part is uncategorized (S3).
+        split = splitSubcategoryId === "" ? { nextMonthAmount: splitNextAmount } : { nextMonthAmount: splitNextAmount, nextSubcategoryId: splitSubcategoryId };
       }
     } else if (pendingEditingSplit) {
       split = null;

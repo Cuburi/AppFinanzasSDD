@@ -72,7 +72,15 @@ test("expense DTO parsing rejects a malformed split with Spanish messages", () =
 
   assert.throws(() => parseRecordExpenseInput("month-1", { ...base, split: "50" }), { message: "El reparto debe indicar la parte del mes siguiente y su subcategoría." });
   assert.throws(() => parseRecordExpenseInput("month-1", { ...base, split: { nextMonthAmount: 0, nextSubcategoryId: "t" } }), { message: "Parte del mes siguiente debe ser mayor que cero." });
-  assert.throws(() => parseRecordExpenseInput("month-1", { ...base, split: { nextMonthAmount: 50 } }), { message: "Subcategoría del mes siguiente: valor obligatorio." });
+  assert.throws(() => parseRecordExpenseInput("month-1", { ...base, split: { nextMonthAmount: 50, nextSubcategoryId: "  " } }), { message: "Subcategoría del mes siguiente: valor obligatorio." });
+});
+
+test("expense DTO parsing treats an omitted or null next-month subcategory as uncategorized (S3, L19)", () => {
+  const base = { amount: 100, occurredAt: "2026-05-10", paymentMethod: PaymentMethod.NON_CASH, creditCardId: "card-1" };
+
+  assert.deepEqual(parseRecordExpenseInput("month-1", { ...base, split: { nextMonthAmount: 50 } }).split, { nextMonthAmount: 50, nextSubcategoryId: null });
+  assert.deepEqual(parseRecordExpenseInput("month-1", { ...base, split: { nextMonthAmount: 50, nextSubcategoryId: null } }).split, { nextMonthAmount: 50, nextSubcategoryId: null });
+  assert.deepEqual(parseUpdateExpenseInput("month-1", "expense-1", { ...base, split: { nextMonthAmount: 50 } }).split, { nextMonthAmount: 50, nextSubcategoryId: null });
 });
 
 test("expense DTO parsing accepts a pocket or external funding source, exclusive with the split", () => {

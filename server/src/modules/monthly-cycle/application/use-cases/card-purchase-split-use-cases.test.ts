@@ -90,12 +90,24 @@ test("apply takes the chosen subcategory over the mapped one (S3, S6)", async ()
   assert.equal(created(calls).sourceSubcategoryId, "sub-fun");
 });
 
-test("apply requires a subcategory when none maps (template deleted or not in the month) and writes nothing", async () => {
+test("apply is uncategorized when no subcategory maps (template removed, not in the month or none chosen) (S3, L19)", async () => {
   for (const nextTemplateSubcategoryId of [null, "tpl-unknown"]) {
-    const { useCases, writes } = createFixture({ split: lockedSplit({ nextTemplateSubcategoryId }) });
-    await rejects(() => useCases.applyCardPurchaseSplit({ monthId: "month-6", splitId: "split-1" }), 400, "Elegí la subcategoría de este mes donde aplicar la parte.");
-    assert.deepEqual(writes(), []);
+    const { calls, useCases } = createFixture({ split: lockedSplit({ nextTemplateSubcategoryId }) });
+    await useCases.applyCardPurchaseSplit({ monthId: "month-6", splitId: "split-1" });
+    assert.equal(created(calls).sourceSubcategoryId, null);
+    assert.equal(resolved(calls).status, "APPLIED");
   }
+});
+
+test("apply with an explicit null subcategory is uncategorized even when one maps (S3, L19)", async () => {
+  const { calls, useCases } = createFixture();
+  await useCases.applyCardPurchaseSplit({ monthId: "month-6", splitId: "split-1", subcategoryId: null });
+  assert.equal(created(calls).sourceSubcategoryId, null);
+  assert.equal(created(calls).amount.toString(), "40");
+  assert.equal(resolved(calls).status, "APPLIED");
+});
+
+test("apply rejects an explicit subcategory that is not in the month and writes nothing", async () => {
   const { useCases, writes } = createFixture();
   await rejects(() => useCases.applyCardPurchaseSplit({ monthId: "month-6", splitId: "split-1", subcategoryId: "sub-elsewhere" }), 404, "No se encontró la subcategoría en este mes.");
   assert.deepEqual(writes(), []);

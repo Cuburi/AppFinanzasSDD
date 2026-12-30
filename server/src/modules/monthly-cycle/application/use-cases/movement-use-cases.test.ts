@@ -655,6 +655,19 @@ test("recordExpense stores a card purchase split keeping the full amount and the
   assert.ok(calls.some((call) => (call as string[])[0] === "tx.creditCards.ensureCreditCardIsActive"));
 });
 
+test("recordExpense stores a split without next-month subcategory as uncategorized and never checks the template (S3, L19)", async () => {
+  for (const nextSubcategoryId of [null, undefined]) {
+    const { ports, created, calls } = createMovementPorts();
+
+    await createMovementUseCases(ports).recordExpense({ ...splitCardExpense, split: { nextMonthAmount: 40, nextSubcategoryId } as never });
+
+    const stored = (created[0] as { cardPurchaseSplit?: { nextMonthAmount: { toString(): string }; nextTemplateSubcategoryId: string | null } }).cardPurchaseSplit;
+    assert.equal(stored?.nextMonthAmount.toString(), "40");
+    assert.equal(stored?.nextTemplateSubcategoryId, null);
+    assert.equal(calls.some((call) => String((call as string[])[0]).includes("activeTemplateSubcategoryExists")), false);
+  }
+});
+
 test("recordExpense without split passes no split to the port", async () => {
   const { ports, created } = createMovementPorts();
 
@@ -709,6 +722,22 @@ test("updateExpense changes, removes or leaves the pending split of a card purch
   const { cardPurchaseSplit: _omit, ...withoutSplit } = stored;
   assert.equal("cardPurchaseSplit" in (await run({}, withoutSplit)), false);
   assert.equal((await run({ split: validSplit }, withoutSplit)).cardPurchaseSplit?.nextMonthAmount.toString(), "40");
+});
+
+test("updateExpense keeps a pending split whose next subcategory is empty, and can clear the subcategory (S3, L19)", async () => {
+  const stored = { id: "expense-1", type: MovementType.EXPENSE, monthId: "month-1", occurredAt: new Date("2026-05-10T00:00:00.000Z"), amount: amount(100), creditCardId: "card-1",
+    cardPurchaseSplit: { nextMonthAmount: amount(40), nextTemplateSubcategoryId: null, status: "PENDING" as const } };
+  const fixture = createMovementPorts();
+  fixture.setStoredExpense(stored as never);
+  await createMovementUseCases(fixture.ports).updateExpense({ ...splitCardExpense, expenseId: "expense-1", description: "Renamed" } as never);
+  assert.equal(fixture.updated.length, 1);
+  assert.equal("cardPurchaseSplit" in (fixture.updated[0] as object), false);
+
+  const clearing = createMovementPorts();
+  clearing.setStoredExpense({ ...stored, cardPurchaseSplit: { ...stored.cardPurchaseSplit, nextTemplateSubcategoryId: "tpl-next" } } as never);
+  await createMovementUseCases(clearing.ports).updateExpense({ ...splitCardExpense, expenseId: "expense-1", split: { nextMonthAmount: 40, nextSubcategoryId: null } } as never);
+  const updated = clearing.updated[0] as unknown as { cardPurchaseSplit?: { nextTemplateSubcategoryId: string | null } | null };
+  assert.equal(updated.cardPurchaseSplit?.nextTemplateSubcategoryId, null);
 });
 
 test("updateExpense validates the split rules and refuses a split that is no longer pending", async () => {

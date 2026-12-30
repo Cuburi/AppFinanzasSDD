@@ -12,7 +12,6 @@ type TransactionPorts = Omit<MonthlyCyclePorts, "transactionRunner">;
 export const CARD_PURCHASE_SPLIT_NOT_FOUND_MESSAGE = "No se encontró la parte pendiente del mes siguiente.";
 export const CARD_PURCHASE_SPLIT_NOT_IN_MONTH_MESSAGE = "Esa parte pendiente no pertenece a este mes.";
 export const CARD_PURCHASE_SPLIT_NOT_PENDING_MESSAGE = "Esa parte del mes siguiente ya se resolvió.";
-export const CARD_PURCHASE_SPLIT_SUBCATEGORY_REQUIRED_MESSAGE = "Elegí la subcategoría de este mes donde aplicar la parte.";
 
 const resolutionDescription = (split: LockedCardPurchaseSplit) => `Parte del mes siguiente · ${split.movement.description ?? "compra con tarjeta"}`;
 
@@ -51,7 +50,7 @@ export const createCardPurchaseSplitOperations = (txPorts: TransactionPorts) => 
 
   return {
     /** Records the part as an expense without card in the month (the month is locked first, then the split row). */
-    async applyInMonth(input: { monthId: string; splitId: string; subcategoryId?: string; today: string }): Promise<void> {
+    async applyInMonth(input: { monthId: string; splitId: string; subcategoryId?: string | null; today: string }): Promise<void> {
       const month = await lockMutableMonthForMutation(txPorts.months, input.monthId);
       const split = await lockPendingSplit(txPorts, input.splitId);
       if (!isMonthAfter(split.movement.month, month)) throw new CardPurchaseSplitRuleError(404, CARD_PURCHASE_SPLIT_NOT_IN_MONTH_MESSAGE);
@@ -60,8 +59,8 @@ export const createCardPurchaseSplitOperations = (txPorts: TransactionPorts) => 
       const mapped = split.nextTemplateSubcategoryId
         ? month.categories.flatMap((category) => category.subcategories).find((subcategory) => subcategory.templateSubcategoryId === split.nextTemplateSubcategoryId)
         : undefined;
-      const subcategoryId = input.subcategoryId ?? mapped?.id;
-      if (!subcategoryId) throw new CardPurchaseSplitRuleError(400, CARD_PURCHASE_SPLIT_SUBCATEGORY_REQUIRED_MESSAGE);
+      // Explicit subcategory (validated by the funding expense), explicit null = uncategorized, else the mapped one, else uncategorized (S3, L19).
+      const subcategoryId = input.subcategoryId === undefined ? mapped?.id ?? null : input.subcategoryId;
 
       const paidAt = applicationDay(month, input.today);
       const { movementId } = await funding.fund({ source: { type: "CURRENT_MONTH", subcategoryId }, amount: amountOf(split), description: resolutionDescription(split), paidAt });

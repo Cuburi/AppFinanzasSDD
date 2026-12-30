@@ -330,7 +330,8 @@ export type PaymentMethod = "NON_CASH" | "CASH";
 /** Part of a single-installment card purchase that belongs to the next month; the subcategory is a Template subcategory id. */
 export type CardPurchaseSplitInput = {
   nextMonthAmount: number;
-  nextSubcategoryId: string;
+  /** Omitted or null = the next part is uncategorized (S3). */
+  nextSubcategoryId?: string | null;
 };
 
 /** Where a single-installment card purchase gets its money when it is not the month's (S11); exclusive with `split`. */
@@ -519,7 +520,7 @@ export type PendingCardPurchaseSplit = {
   subcategory: { id: string; name: string } | null;
 };
 
-export type ApplyCardPurchaseSplitInput = { subcategoryId?: string };
+export type ApplyCardPurchaseSplitInput = { subcategoryId?: string | null };
 export type PayCardPurchaseSplitFromPocketInput = { pocketId: string };
 
 export type Month = {

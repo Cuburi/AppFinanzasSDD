@@ -6,7 +6,8 @@ import { readIsoDateString, readNonEmptyString, readOptionalString, readPositive
 /** Part of a single-installment card purchase deferred to the next month, with the template subcategory it will use. */
 export type CardPurchaseSplitInput = {
   nextMonthAmount: number;
-  nextSubcategoryId: string;
+  /** Template subcategory of the next-month part; `null` = uncategorized (S3, L19). */
+  nextSubcategoryId?: string | null;
 };
 
 /** Where a single-installment card purchase gets its money when it is not the month's (S11); exclusive with `split`. */
@@ -71,7 +72,7 @@ const readSplit = (value: unknown): CardPurchaseSplitInput | null => {
 
   return {
     nextMonthAmount: readPositiveAmount(raw.nextMonthAmount, "Parte del mes siguiente"),
-    nextSubcategoryId: readNonEmptyString(raw.nextSubcategoryId, "Subcategoría del mes siguiente"),
+    nextSubcategoryId: raw.nextSubcategoryId === undefined || raw.nextSubcategoryId === null ? null : readNonEmptyString(raw.nextSubcategoryId, "Subcategoría del mes siguiente"),
   };
 };
 

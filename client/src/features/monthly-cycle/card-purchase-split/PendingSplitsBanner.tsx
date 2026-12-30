@@ -43,10 +43,6 @@ export const PendingSplitsBanner = ({ disabled = false, month, onResolved, pocke
 
   const run = async (split: PendingCardPurchaseSplit, mode: Resolution["mode"]) => {
     const pocket = pockets.find((candidate) => candidate.id === pocketId);
-    if (mode === "apply" && subcategoryId === "") {
-      setError("Elegí la subcategoría de este mes donde aplicar la parte.");
-      return;
-    }
     if (mode === "pocket" && (!pocket || pocket.balance < split.amount)) {
       setError(pocket ? `El bolsillo ${pocket.name} no alcanza: tiene ${formatCop(pocket.balance)} y la parte necesita ${formatCop(split.amount)}.` : "Elegí el bolsillo del que sale la parte.");
       return;
@@ -59,12 +55,12 @@ export const PendingSplitsBanner = ({ disabled = false, month, onResolved, pocke
     setError(null);
     try {
       const updated = mode === "apply"
-        ? await api.applyCardPurchaseSplit(month.id, split.id, { subcategoryId }, options)
+        ? await api.applyCardPurchaseSplit(month.id, split.id, { subcategoryId: subcategoryId === "" ? null : subcategoryId }, options)
         : await api.payCardPurchaseSplitFromPocket(month.id, split.id, { pocketId }, options);
       operationKey.current = null;
       setOpen(null);
       const subcategoryName = subcategories.find((candidate) => candidate.id === subcategoryId)?.name;
-      await onResolved(updated, mode === "apply" ? `Parte de ${partName(split)} aplicada en ${subcategoryName ?? "la subcategoría elegida"}.` : `Parte de ${partName(split)} pagada desde el bolsillo ${pocket?.name ?? ""}.`);
+      await onResolved(updated, mode === "apply" ? `Parte de ${partName(split)} aplicada ${subcategoryName ? `en ${subcategoryName}` : "sin categoría"}.` : `Parte de ${partName(split)} pagada desde el bolsillo ${pocket?.name ?? ""}.`);
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : "No se pudo resolver la parte pendiente.");
     } finally {
@@ -89,7 +85,7 @@ export const PendingSplitsBanner = ({ disabled = false, month, onResolved, pocke
                 <div className="pending-split-info">
                   <strong>{partName(split)}</strong>
                   <small>{`${formatBusinessDate(split.purchaseDate, { day: "numeric", month: "short", year: "numeric" })} · ${split.creditCardName ?? "Tarjeta no disponible"} · compra de ${formatCop(split.purchaseAmount)}`}</small>
-                  <small>{split.subcategory ? `Subcategoría: ${split.subcategory.name}` : "Elegí la subcategoría al aplicar"}</small>
+                  <small>{split.subcategory ? `Subcategoría: ${split.subcategory.name}` : "Sin categoría (podés elegir una al aplicar)"}</small>
                 </div>
                 <strong className="pending-split-amount">{formatCop(split.amount)}</strong>
                 <div className="pending-split-actions">
@@ -102,7 +98,7 @@ export const PendingSplitsBanner = ({ disabled = false, month, onResolved, pocke
                       <label className="field">
                         <span>Subcategoría de este mes</span>
                         <select disabled={busy} onChange={(event) => { setSubcategoryId(event.target.value); setError(null); }} value={subcategoryId}>
-                          <option value="">Elegí la subcategoría</option>
+                          <option value="">Sin categoría</option>
                           {subcategories.map((subcategory) => <option key={subcategory.id} value={subcategory.id}>{`${subcategory.categoryName} / ${subcategory.name} · Disponible ${formatCop(subcategory.available)}`}</option>)}
                         </select>
                       </label>

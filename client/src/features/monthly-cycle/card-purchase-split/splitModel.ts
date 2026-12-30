@@ -28,7 +28,7 @@ export const splitAmountsText = (currentMonthAmount: number, nextMonthAmount: nu
 
 /** "$60.000 COP este mes · $40.000 COP en enero (Ocio)" */
 export const splitSummary = (split: Pick<ExpenseHistorySplit, "currentMonthAmount" | "nextMonthAmount" | "nextSubcategory">, nextMonth: string) =>
-  `${splitAmountsText(split.currentMonthAmount, split.nextMonthAmount, nextMonth)} (${split.nextSubcategory?.name ?? "subcategoría por elegir"})`;
+  `${splitAmountsText(split.currentMonthAmount, split.nextMonthAmount, nextMonth)} (${split.nextSubcategory?.name ?? "Sin categoría"})`;
 
 /** History label of a purchase funded at registration (S11): "Pagada desde Ahorro" / "Pagada con plata externa". */
 export const fundingLabel = (funding: NonNullable<ExpenseHistorySplit["funding"]>) =>

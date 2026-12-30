@@ -49,7 +49,7 @@ export const CardPurchaseSplitFields = ({
           <label className="field">
             <span>Subcategoría del mes siguiente</span>
             <select disabled={disabled} onChange={(event) => onSubcategoryChange(event.target.value)} value={subcategoryId}>
-              <option value="">Elegí la subcategoría</option>
+              <option value="">Sin categoría</option>
               {extra ? <option value={extra.id}>{extra.name}</option> : null}
               {options.map((option) => <option key={option.id} value={option.id}>{option.label}</option>)}
             </select>

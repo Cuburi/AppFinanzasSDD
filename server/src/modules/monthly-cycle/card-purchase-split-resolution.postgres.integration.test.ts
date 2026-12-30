@@ -213,3 +213,76 @@ test("pending parts of a split purchase: early statement payment, month resoluti
     await monthly.updateTemplate({ categories: [] });
   }
 });
+
+test("a split without next-month subcategory is applied as an uncategorized expense and Disponible stays consistent (S3, L19)", async () => {
+  assertIsolatedDev();
+  const monthly = createMonthlyCycleModule({ db: prisma }).service;
+  const cards = createCreditCardsModule(prisma).service;
+  const card = await cards.createCreditCard(OWNER, { issuer: "Visa", name: `Fixture U ${randomUUID()}`, limit: null, closingDay: 15, dueDay: 12 });
+  const monthIds: string[] = [];
+  try {
+    await monthly.updateTemplate({ categories: [{ name: "Optional fixture", subcategories: [{ name: "Compras", plannedAmount: 300_000 }, { name: "Hogar", plannedAmount: 100_000 }] }] });
+    const [compras, hogar] = (await monthly.getTemplate()).categories[0]!.subcategories;
+    const may = await monthly.openMonth({ year: 2098, month: 5 });
+    monthIds.push(may.id);
+    await monthly.createMonthlyIncome({ monthId: may.id, sourceName: "Salary", amount: 1_000_000, receivedAt: "2098-05-01" });
+    const mayCompras = may.categories[0]!.subcategories.find((s) => s.templateSubcategoryId === compras!.id)!.id;
+    const buy = async (description: string, amount: number, split: { nextMonthAmount: number; nextSubcategoryId?: string | null }) => {
+      const before = await prisma.movement.findMany({ where: { monthId: may.id }, select: { id: true } });
+      await monthly.recordExpense({ monthId: may.id, sourceSubcategoryId: mayCompras, amount, description, occurredAt: "2098-05-10", paymentMethod: "NON_CASH", creditCardId: card.id, split });
+      return prisma.movement.findFirstOrThrow({ where: { monthId: may.id, id: { notIn: before.map((m) => m.id) } }, include: { cardPurchaseSplit: true } });
+    };
+    const u1 = await buy("U1", 100_000, { nextMonthAmount: 40_000 });
+    const u2 = await buy("U2", 50_000, { nextMonthAmount: 20_000, nextSubcategoryId: null });
+    const u3 = await buy("U3", 30_000, { nextMonthAmount: 10_000, nextSubcategoryId: hogar!.id });
+    assert.deepEqual([u1, u2, u3].map((m) => m.cardPurchaseSplit!.nextTemplateSubcategoryId), [null, null, hogar!.id]);
+    await assert.rejects(() => monthly.recordExpense({ monthId: may.id, sourceSubcategoryId: mayCompras, amount: 10_000, occurredAt: "2098-05-10", paymentMethod: "NON_CASH", creditCardId: card.id, split: { nextMonthAmount: 1_000, nextSubcategoryId: "missing-template" } }), { statusCode: 404, message: "No se encontró la subcategoría del mes siguiente en la plantilla." });
+    // Description edits keep a split without subcategory.
+    await monthly.updateExpense({ monthId: may.id, expenseId: u1.id, sourceSubcategoryId: mayCompras, amount: 100_000, description: "U1 renombrada", occurredAt: "2098-05-10", paymentMethod: "NON_CASH", creditCardId: card.id });
+    assert.equal((await prisma.cardPurchaseSplit.findUniqueOrThrow({ where: { movementId: u1.id } })).nextTemplateSubcategoryId, null);
+    const mayView = await monthly.getMonth(may.id);
+    assert.equal(mayView.availableMoney, 1_000_000 - 60_000 - 30_000 - 20_000);
+    await monthly.closeMonth(may.id, { carryAmount: mayView.availableMoney, excludedAmount: 0 });
+
+    const june = await monthly.openMonth({ year: 2098, month: 6 });
+    monthIds.push(june.id);
+    const juneSub = (templateId: string) => june.categories[0]!.subcategories.find((s) => s.templateSubcategoryId === templateId)!;
+    assert.equal(june.pendingSplitsAmount, 70_000);
+    assert.equal(june.availableMoney, mayView.availableMoney - 70_000);
+    assert.deepEqual(june.pendingSplits!.map((s) => [s.description, s.amount, s.subcategory?.id ?? null]), [["U1 renombrada", 40_000, null], ["U2", 20_000, null], ["U3", 10_000, juneSub(hogar!.id).id]]);
+    const disponible = june.availableMoney;
+    const hogarAvailable = june.categories[0]!.subcategories.find((s) => s.id === juneSub(hogar!.id).id)!.available;
+
+    // No subcategory maps: applied uncategorized (no 400), Disponible unchanged, no subcategory balance moves.
+    const afterU1 = await monthly.applyCardPurchaseSplit({ monthId: june.id, splitId: u1.cardPurchaseSplit!.id });
+    assert.equal(afterU1.availableMoney, disponible);
+    assert.equal(afterU1.pendingSplitsAmount, 30_000);
+    const resolutionOf = async (movementId: string) => prisma.movement.findUniqueOrThrow({ where: { id: (await prisma.cardPurchaseSplit.findUniqueOrThrow({ where: { movementId } })).resolutionMovementId! } });
+    const e1 = await resolutionOf(u1.id);
+    assert.deepEqual([e1.type, Number(e1.amount), e1.sourceSubcategoryId, e1.creditCardId, e1.monthId], [MovementType.EXPENSE, 40_000, null, null, june.id]);
+    assert.equal((await prisma.cardPurchaseSplit.findUniqueOrThrow({ where: { movementId: u1.id } })).status, "APPLIED");
+
+    // An explicit null wins over the mapped subcategory (U3 maps to Hogar).
+    const afterU3 = await monthly.applyCardPurchaseSplit({ monthId: june.id, splitId: u3.cardPurchaseSplit!.id, subcategoryId: null });
+    assert.equal(afterU3.availableMoney, disponible);
+    assert.equal(afterU3.categories[0]!.subcategories.find((s) => s.id === juneSub(hogar!.id).id)!.available, hogarAvailable);
+    assert.equal((await resolutionOf(u3.id)).sourceSubcategoryId, null);
+
+    // An explicit subcategory outside the month is still refused and writes nothing.
+    await assert.rejects(() => monthly.applyCardPurchaseSplit({ monthId: june.id, splitId: u2.cardPurchaseSplit!.id, subcategoryId: "missing" }), { statusCode: 404, message: "No se encontró la subcategoría en este mes." });
+    assert.equal((await prisma.cardPurchaseSplit.findUniqueOrThrow({ where: { movementId: u2.id } })).status, "PENDING");
+    const afterU2 = await monthly.applyCardPurchaseSplit({ monthId: june.id, splitId: u2.cardPurchaseSplit!.id });
+    assert.equal(afterU2.availableMoney, disponible);
+    assert.equal("pendingSplits" in afterU2, false);
+    const ledger = await monthly.getMonthlyLedger({ monthId: june.id, includeSystemEvents: true });
+    assert.equal(ledger.entries.reduce((sum, entry) => sum + entry.balanceEffects.availableMoney, 0), afterU2.availableMoney);
+    assert.equal("pendingSplitsBlocker" in await monthly.getClosureReview(june.id), false);
+  } finally {
+    await prisma.cardPurchaseSplit.deleteMany({ where: { movement: { creditCardId: card.id } } });
+    await prisma.movement.deleteMany({ where: { OR: [{ monthId: { in: monthIds } }, { creditCardId: card.id }] } });
+    for (const id of [...monthIds].reverse()) await prisma.month.delete({ where: { id } });
+    await prisma.creditCardStatement.deleteMany({ where: { creditCardId: card.id } });
+    await prisma.creditCard.deleteMany({ where: { id: card.id } });
+    await monthly.updateTemplate({ categories: [] });
+  }
+});

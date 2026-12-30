@@ -59,7 +59,7 @@ const prepareSplit = async (txPorts: MonthlyCycleTransactionPorts, input: Record
   if (!input.split) return undefined;
 
   const split = prepareCardPurchaseSplit(input, input.split);
-  if (!await txPorts.movements.activeTemplateSubcategoryExists(split.nextTemplateSubcategoryId)) {
+  if (split.nextTemplateSubcategoryId && !await txPorts.movements.activeTemplateSubcategoryExists(split.nextTemplateSubcategoryId)) {
     throw new DomainError(404, "No se encontró la subcategoría del mes siguiente en la plantilla.");
   }
 
@@ -199,13 +199,13 @@ export const createMovementService = (dependencies: MonthlyCycleWorkflowDependen
         const cardPurchaseSplit = await prepareSplit(txPorts, input);
         const splitChanges = input.split === null
           ? existingSplit !== null
-          : input.split !== undefined && (!existingSplit || Number(existingSplit.nextMonthAmount.toString()) !== input.split.nextMonthAmount || existingSplit.nextTemplateSubcategoryId !== input.split.nextSubcategoryId);
+          : input.split !== undefined && (!existingSplit || Number(existingSplit.nextMonthAmount.toString()) !== input.split.nextMonthAmount || existingSplit.nextTemplateSubcategoryId !== (input.split.nextSubcategoryId ?? null));
         // A purchase that keeps or gains a split cannot move into (or out of) a statement that already has payments (S6/S7).
         const carriesSplit = cardPurchaseSplit !== null && cardPurchaseSplit !== undefined || (input.split === undefined && existingSplit !== null);
         if (splitChanges || (carriesSplit && (dateChanged || cardChanged))) await assertStatementsHaveNoPayments(txPorts, [existingExpense, { creditCardId: input.creditCardId, occurredAt }]);
         // An edit that does not mention the split keeps it, as long as the edited purchase can still carry it.
         if (input.split === undefined && existingSplit && !isFundedAtRegistration(existingExpense)) {
-          prepareCardPurchaseSplit(input, { nextMonthAmount: Number(existingSplit.nextMonthAmount.toString()), nextSubcategoryId: existingSplit.nextTemplateSubcategoryId ?? "" });
+          prepareCardPurchaseSplit(input, { nextMonthAmount: Number(existingSplit.nextMonthAmount.toString()), nextSubcategoryId: existingSplit.nextTemplateSubcategoryId });
         }
 
         const movementsWithoutCurrentExpense = existingMonth.movements.filter((movement) => movement.id !== existingExpense.id);
