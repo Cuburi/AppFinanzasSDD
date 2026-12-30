@@ -23,6 +23,15 @@ Status: specification complete (S1–S10); implementation next.
 - S9 — Which purchases (Q3). User choice: "Solo con tarjeta y del mes activo (recomendada)" — "Solo gastos con tarjeta a 1 cuota, con fecha en el mes activo. Efectivo y compras de meses cerrados no."
 - S10 — Amounts (Q5). User choice: "Escribo lo de este mes" — "Viene con la mitad por defecto y lo podés cambiar; el resto va solo al mes siguiente." Both parts must be greater than zero; the default half is rounded to the peso.
 
+## Design notes (parent, 2026-12-29; the T1 worker confirms the monthly-cycle contracts before coding)
+
+- The purchase stays one `EXPENSE` `Movement` for the full amount with `creditCardId` in its month, so statements keep counting it once (S4, no credit-card statement change).
+- New table (additive migration), e.g. `CardPurchaseSplit`: expense movement (unique), next-month amount, next-month subcategory reference, status (`PENDING` | `APPLIED` | `POCKET` | `EXTERNAL`), resolution movement (nullable), resolved date. Month subcategories are created per month at opening, so the next-month subcategory is stored as a template subcategory reference (or the field the opening uses to map subcategories) and mapped to the next month's subcategory when it is applied, changeable at that moment (S3, S6).
+- Purchase month: its balance counts only the current part. The balance calculator gives back the deferred amount to the month outflows and to the purchase subcategory. This touches shared balance code used by every month view and closure (high-risk item 3): pin existing behavior with tests and a differential check.
+- Next month: pending splits whose purchase month is the previous month are listed; Disponible shows them deducted while pending (S6); closing that month is refused while any is pending (S6). Resolving: apply = `EXPENSE` without `creditCardId` in the chosen subcategory; pocket = pocket withdrawal; external only from the early statement payment (S8). Reuse the T3 funding service (`server/src/modules/monthly-cycle/workflows/funding-service.ts`) in one transaction.
+- Statement payment (credit-cards): refused while a purchase of that statement has a pending split, unless the payment resolves it from a pocket or as external (S8). The credit-cards module reads pending splits through a port (no monthly-cycle import into credit-cards domain).
+- Editing/deleting the purchase: free while pending (deleting removes the split); after resolution amount, date and card are locked (S7). Only card expenses at 1 installment dated in the active month (S9). Amounts: this-month part typed, default half rounded to the peso, both parts > 0 (S10).
+
 ## Tasks
 
 - [ ] T1 — S1–S4, S7, S9, S10 — route TBD — data model and registration of a split card purchase (current part deducted, next part stored as pending with its subcategory), month view showing the commitment; migration, tests, docs. Commit: —
