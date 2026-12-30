@@ -22,6 +22,7 @@ test("composeMonthlyCycleService exposes pocket withdrawal from movement use cas
     reportsUseCases: { getBasicReport: noop } as never,
     expenseHistoryUseCases: { listExpenseHistory: noop } as never,
     closureUseCases: { getClosureReview: noop, closeMonth: noop } as never,
+    cardPurchaseSplitUseCases: { applyCardPurchaseSplit: noop, payCardPurchaseSplitFromPocket: noop } as never,
     monthStructureUseCases: {
       createMonthCategory: noop,
       updateMonthCategory: noop,

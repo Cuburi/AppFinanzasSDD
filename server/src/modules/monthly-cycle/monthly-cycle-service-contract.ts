@@ -1,3 +1,4 @@
+import type { CardPurchaseSplitUseCases } from "./application/use-cases/card-purchase-split-use-cases.js";
 import type { CashUseCases } from "./application/use-cases/cash-use-cases.js";
 import type { ClosureUseCases } from "./application/use-cases/closure-use-cases.js";
 import type { ExpenseHistoryUseCases } from "./application/use-cases/expense-history-use-cases.js";
@@ -20,6 +21,7 @@ export type MonthlyCycleServiceParts = {
   expenseHistoryUseCases: ExpenseHistoryUseCases;
   closureUseCases: ClosureUseCases;
   monthStructureUseCases: MonthStructureUseCases;
+  cardPurchaseSplitUseCases: CardPurchaseSplitUseCases;
 };
 
 export const composeMonthlyCycleService = ({
@@ -33,6 +35,7 @@ export const composeMonthlyCycleService = ({
   expenseHistoryUseCases,
   closureUseCases,
   monthStructureUseCases,
+  cardPurchaseSplitUseCases,
 }: MonthlyCycleServiceParts) => ({
   getTemplate: templateUseCases.getTemplate,
   updateTemplate: templateUseCases.updateTemplate,
@@ -61,6 +64,8 @@ export const composeMonthlyCycleService = ({
   closeMonth: closureUseCases.closeMonth,
   getMonth: closureUseCases.getMonth,
   getLatestClosedMonth: closureUseCases.getLatestClosedMonth,
+  applyCardPurchaseSplit: cardPurchaseSplitUseCases.applyCardPurchaseSplit,
+  payCardPurchaseSplitFromPocket: cardPurchaseSplitUseCases.payCardPurchaseSplitFromPocket,
 });
 
 export type MonthlyCycleService = ReturnType<typeof composeMonthlyCycleService>;

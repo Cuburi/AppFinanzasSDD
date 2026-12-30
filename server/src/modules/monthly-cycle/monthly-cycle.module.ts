@@ -1,5 +1,6 @@
 import { createPrismaIdempotencyStore, type PrismaIdempotencyDb } from "../../lib/idempotency.js";
 import { prisma } from "../../lib/prisma.js";
+import { createCardPurchaseSplitUseCases } from "./application/use-cases/card-purchase-split-use-cases.js";
 import { createCashUseCases } from "./application/use-cases/cash-use-cases.js";
 import { createClosureUseCases } from "./application/use-cases/closure-use-cases.js";
 import { createExpenseHistoryUseCases } from "./application/use-cases/expense-history-use-cases.js";
@@ -38,6 +39,7 @@ export const createMonthlyCycleModule = (options: CreateMonthlyCycleModuleOption
   const expenseHistoryUseCases = createExpenseHistoryUseCases(ports);
   const closureUseCases = createClosureUseCases(ports);
   const monthStructureUseCases = createMonthStructureUseCases(ports);
+  const cardPurchaseSplitUseCases = createCardPurchaseSplitUseCases(ports);
   const service = {
     ...composeMonthlyCycleService({
       lifecycleUseCases,
@@ -50,6 +52,7 @@ export const createMonthlyCycleModule = (options: CreateMonthlyCycleModuleOption
       expenseHistoryUseCases,
       closureUseCases,
       monthStructureUseCases,
+      cardPurchaseSplitUseCases,
     }),
     ...options.service,
   };

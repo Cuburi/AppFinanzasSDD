@@ -6,7 +6,7 @@ import { PaymentMethod } from "../../lib/prisma-client.js";
 
 import { createMemoryIdempotencyStore } from "../../lib/idempotency.js";
 import { createMonthlyCycleRouter, monthlyCycleRouter } from "./routes.js";
-import { DomainError, SemanticError } from "./shared/service-errors.js";
+import { CardPurchaseSplitRuleError, DomainError, SemanticError } from "./shared/service-errors.js";
 import { createMovementUseCases, createStrictDepositToPocketUseCase } from "./application/use-cases/movement-use-cases.js";
 import type { MonthlyCyclePorts } from "./application/ports/monthly-cycle-ports.js";
 import type { BasicMonthlyReportView, MonthView, MonthlyLedgerView } from "./dto/index.js";
@@ -1301,6 +1301,110 @@ test("PATCH and DELETE on an installment funding expense answer 409 and change n
     assert.equal(deleted.status, 409);
     assert.deepEqual(await deleted.json(), { message });
     assert.deepEqual(writes, []);
+  } finally {
+    server.close();
+  }
+});
+
+const splitUrl = (server: ReturnType<typeof createTestServer>, action: "apply" | "pocket") => {
+  const address = server.address();
+  if (!address || typeof address === "string") throw new Error("Test server did not bind to a port.");
+  return `http://127.0.0.1:${address.port}/api/months/month-1/card-purchase-splits/split-1/${action}`;
+};
+const post = (url: string, body: unknown, key?: string) => fetch(url, { method: "POST", headers: { "content-type": "application/json", ...(key ? { "Idempotency-Key": key } : {}) }, body: body === undefined ? undefined : JSON.stringify(body) });
+
+test("POST /api/months/:id/card-purchase-splits/:splitId/apply parses an optional subcategory and returns the month", async () => {
+  const calls: unknown[] = [];
+  const server = createTestServer({ async applyCardPurchaseSplit(input: unknown) { calls.push(input); return month; } });
+
+  try {
+    const withSubcategory = await post(splitUrl(server, "apply"), { subcategoryId: "sub-fun" });
+    const withoutBody = await post(splitUrl(server, "apply"), undefined);
+    const blank = await post(splitUrl(server, "apply"), { subcategoryId: "  " });
+
+    assert.equal(withSubcategory.status, 201);
+    assert.equal((await withSubcategory.json() as MonthView).id, "month-1");
+    assert.equal(withoutBody.status, 201);
+    assert.equal(blank.status, 400);
+    assert.deepEqual(calls, [{ monthId: "month-1", splitId: "split-1", subcategoryId: "sub-fun" }, { monthId: "month-1", splitId: "split-1" }]);
+  } finally {
+    server.close();
+  }
+});
+
+test("POST /api/months/:id/card-purchase-splits/:splitId/pocket requires a pocket and returns the month", async () => {
+  const calls: unknown[] = [];
+  const server = createTestServer({ async payCardPurchaseSplitFromPocket(input: unknown) { calls.push(input); return month; } });
+
+  try {
+    const ok = await post(splitUrl(server, "pocket"), { pocketId: "pocket-1" });
+    const missing = await post(splitUrl(server, "pocket"), {});
+
+    assert.equal(ok.status, 201);
+    assert.equal(missing.status, 400);
+    assert.deepEqual(calls, [{ monthId: "month-1", splitId: "split-1", pocketId: "pocket-1" }]);
+  } finally {
+    server.close();
+  }
+});
+
+test("split resolution answers keep status and message: rules of the split, funding rules and semantic codes", async () => {
+  for (const [error, status, body] of [
+    [new CardPurchaseSplitRuleError(409, "Esa parte del mes siguiente ya se resolvió."), 409, { message: "Esa parte del mes siguiente ya se resolvió." }],
+    [new CardPurchaseSplitRuleError(404, "No se encontró la parte pendiente del mes siguiente."), 404, { message: "No se encontró la parte pendiente del mes siguiente." }],
+    [new SemanticError("INSUFFICIENT_FUNDS", 409, "Fondos insuficientes para este retiro del bolsillo."), 409, { code: "INSUFFICIENT_FUNDS", message: "Fondos insuficientes para este retiro del bolsillo." }],
+    [new SemanticError("MONTH_NOT_ACTIVE", 409, "Los meses cerrados no se pueden modificar."), 409, { code: "MONTH_NOT_ACTIVE", message: "Los meses cerrados no se pueden modificar." }],
+    [new DomainError(404, "No se encontró el mes."), 404, { message: "No se encontró el mes." }],
+  ] as const) {
+    const server = createTestServer({ async applyCardPurchaseSplit() { throw error; }, async payCardPurchaseSplitFromPocket() { throw error; } });
+    try {
+      const apply = await post(splitUrl(server, "apply"), {});
+      const pocket = await post(splitUrl(server, "pocket"), { pocketId: "pocket-1" });
+      assert.equal(apply.status, status);
+      assert.deepEqual(await apply.json(), body);
+      assert.equal(pocket.status, status);
+      assert.deepEqual(await pocket.json(), body);
+    } finally {
+      server.close();
+    }
+  }
+});
+
+test("split resolutions replay with the same Idempotency-Key and store only definitive answers", async () => {
+  let applyCalls = 0;
+  let outcome: "ok" | "rule" | "funding" = "ok";
+  const server = createTestServer({
+    async applyCardPurchaseSplit() {
+      applyCalls += 1;
+      if (outcome === "rule") throw new CardPurchaseSplitRuleError(409, "Esa parte del mes siguiente ya se resolvió.");
+      if (outcome === "funding") throw new SemanticError("MONTH_NOT_ACTIVE", 409, "Los meses cerrados no se pueden modificar.");
+      return month;
+    },
+  }, createMemoryIdempotencyStore());
+
+  try {
+    const url = splitUrl(server, "apply");
+    const first = await post(url, {}, "apply-1");
+    const replay = await post(url, {}, "apply-1");
+    assert.deepEqual([first.status, replay.status, applyCalls], [201, 201, 1]);
+    assert.deepEqual(await replay.json(), await first.json());
+
+    const different = await post(url, { subcategoryId: "sub-fun" }, "apply-1");
+    assert.equal(different.status, 409);
+    assert.deepEqual(await different.json(), { message: "Idempotency-Key ya se utilizó para una solicitud diferente." });
+    assert.equal(applyCalls, 1);
+
+    outcome = "rule";
+    await post(url, {}, "apply-rule");
+    await post(url, {}, "apply-rule");
+    assert.equal(applyCalls, 2);
+
+    outcome = "funding";
+    await post(url, {}, "apply-funding");
+    outcome = "ok";
+    const retried = await post(url, {}, "apply-funding");
+    assert.equal(retried.status, 201);
+    assert.equal(applyCalls, 4);
   } finally {
     server.close();
   }
