@@ -120,6 +120,9 @@ test("movement workflow validates pocket deposits through ports inside the trans
       },
     },
     movements: {
+      async activeTemplateSubcategoryExists() {
+        return true;
+      },
       async findById() {
         return null;
       },

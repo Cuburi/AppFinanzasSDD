@@ -1,7 +1,8 @@
 import { PaymentMethod } from "../application/monthly-cycle-types.js";
 
-import type { CashSummaryView, ExpenseHistoryView, MonthView, TemplateView } from "../dto/index.js";
+import type { CashSummaryView, ExpenseHistoryView, ExpenseSplitView, MonthView, TemplateView } from "../dto/index.js";
 import { calculateMonthBalances } from "../balance-calculator.js";
+import { currentMonthExpenseAmount } from "../shared/card-purchase-split.js";
 import { calculateCashBalance } from "../shared/cash-ledger.js";
 import { decimalToNumber } from "../shared/money.js";
 import type { MonthRecord, TemplateCategoryRecord } from "../shared/service-types.js";
@@ -78,6 +79,20 @@ export const mapMonth = (month: MonthRecord): MonthView => {
 
 type MovementHistoryRecord = MonthRecord["movements"][number];
 
+const mapExpenseSplit = (movement: MovementHistoryRecord): { split?: ExpenseSplitView } => {
+  const split = movement.cardPurchaseSplit;
+  if (!split) return {};
+
+  return {
+    split: {
+      currentMonthAmount: currentMonthExpenseAmount(movement),
+      nextMonthAmount: decimalToNumber(split.nextMonthAmount),
+      nextSubcategory: split.nextTemplateSubcategory ? { id: split.nextTemplateSubcategory.id, name: split.nextTemplateSubcategory.name } : null,
+      status: split.status,
+    },
+  };
+};
+
 const findSubcategoryContext = (month: MonthRecord, subcategoryId: string) => {
   for (const category of month.categories) {
     const subcategory = category.subcategories.find((candidate) => candidate.id === subcategoryId);
@@ -104,6 +119,7 @@ export const mapExpenseHistory = (month: MonthRecord, movements: MovementHistory
         creditCardId: movement.creditCardId ?? null,
         category: null,
         subcategory: null,
+        ...mapExpenseSplit(movement),
       };
     }
 
@@ -123,6 +139,7 @@ export const mapExpenseHistory = (month: MonthRecord, movements: MovementHistory
       creditCardId: movement.creditCardId ?? null,
       category: context.category,
       subcategory: context.subcategory,
+      ...mapExpenseSplit(movement),
     };
   }),
 });

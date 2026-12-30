@@ -1,5 +1,16 @@
 import type { MonthStatus, MovementType, PaymentMethod } from "../application/monthly-cycle-types.js";
+import type { CardPurchaseSplitStatusValue } from "./card-purchase-split.js";
 import type { MonthlyCycleMoney } from "./money.js";
+
+/** The deferred part of a split card purchase, as stored. */
+export type CardPurchaseSplitRecord = {
+  nextMonthAmount: MonthlyCycleMoney;
+  nextTemplateSubcategoryId: string | null;
+  nextTemplateSubcategory?: { id: string; name: string } | null;
+  status: CardPurchaseSplitStatusValue;
+};
+
+export const cardPurchaseSplitInclude = { cardPurchaseSplit: { include: { nextTemplateSubcategory: { select: { id: true, name: true } } } } };
 
 export const templateInclude = {
   subcategories: {
@@ -18,6 +29,7 @@ export const monthInclude = {
   },
   movements: {
     orderBy: [{ occurredAt: "asc" as const }, { createdAt: "asc" as const }],
+    include: cardPurchaseSplitInclude,
   },
   incomes: {
     orderBy: [{ receivedAt: "asc" as const }, { createdAt: "asc" as const }],
@@ -88,6 +100,7 @@ export type MonthRecord = {
     sourcePocketId: string | null;
     targetPocketId: string | null;
     creditCardId?: string | null;
+    cardPurchaseSplit?: CardPurchaseSplitRecord | null;
   }>;
 };
 
@@ -117,6 +130,7 @@ export type MonthlyCycleDb = {
     update(args: { where: { id: string }; data: { name: string; sortOrder: number } }): Promise<unknown>;
   };
   templateSubcategory: {
+    findFirst(args: { where: { id: string; active: true }; select: { id: true } }): Promise<{ id: string } | null>;
     create(args: {
       data: {
         categoryId: string;
@@ -169,7 +183,7 @@ export type MonthlyCycleDb = {
     }): Promise<MonthRecord>;
   };
   movement: {
-    findUnique(args: { where: { id: string } }): Promise<MonthRecord["movements"][number] | null>;
+    findUnique(args: { where: { id: string }; include?: typeof cardPurchaseSplitInclude }): Promise<MonthRecord["movements"][number] | null>;
     findMany(args: unknown): Promise<
       Array<{
         id?: string;
@@ -185,6 +199,7 @@ export type MonthlyCycleDb = {
         sourcePocketId: string | null;
         targetPocketId: string | null;
         creditCardId?: string | null;
+        cardPurchaseSplit?: CardPurchaseSplitRecord | null;
       }>
     >;
     create(args: {
@@ -201,6 +216,7 @@ export type MonthlyCycleDb = {
         targetPocketId?: string | null;
         externalSourceLabel?: string | null;
         creditCardId?: string | null;
+        cardPurchaseSplit?: { create: { nextMonthAmount: MonthlyCycleMoney; nextTemplateSubcategoryId: string } };
       };
     }): Promise<unknown>;
     update(args: {
@@ -212,6 +228,9 @@ export type MonthlyCycleDb = {
         paymentMethod?: PaymentMethod;
         sourceSubcategoryId?: string | null;
         creditCardId?: string | null;
+        cardPurchaseSplit?:
+          | { upsert: { create: { nextMonthAmount: MonthlyCycleMoney; nextTemplateSubcategoryId: string }; update: { nextMonthAmount: MonthlyCycleMoney; nextTemplateSubcategoryId: string } } }
+          | { delete: true };
       };
     }): Promise<unknown>;
     delete(args: { where: { id: string } }): Promise<unknown>;

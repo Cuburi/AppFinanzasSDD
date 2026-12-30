@@ -1,4 +1,5 @@
 import { MovementType, PaymentMethod } from "./application/monthly-cycle-types.js";
+import { currentMonthExpenseAmount, type CardPurchaseSplitAmount } from "./shared/card-purchase-split.js";
 import { decimalToNumber, roundMoney, type MonthlyCycleMoney } from "./shared/money.js";
 
 type MonthShape = {
@@ -20,6 +21,8 @@ type MonthShape = {
     targetSubcategoryId: string | null;
     sourcePocketId: string | null;
     targetPocketId: string | null;
+    /** Part of a split card purchase deferred to the next month; the purchase month does not count it. */
+    cardPurchaseSplit?: CardPurchaseSplitAmount | null;
   }>;
 };
 
@@ -36,7 +39,7 @@ export const calculateMonthBalances = (month: MonthShape) => {
   }
 
   for (const movement of month.movements) {
-    const amount = decimalToNumber(movement.amount);
+    const amount = movement.type === MovementType.EXPENSE ? currentMonthExpenseAmount(movement) : decimalToNumber(movement.amount);
 
     switch (movement.type) {
       case MovementType.EXPENSE:

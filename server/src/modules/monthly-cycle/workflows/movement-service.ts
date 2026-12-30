@@ -4,6 +4,7 @@ import type { DepositToPocketInput, MonthView, RecordExpenseInput, UpdateExpense
 import { readIsoDateString } from "../dto/shared-parsers.js";
 import { mapMonth } from "../mappers/monthly-cycle-mappers.js";
 import { assertOccurredAtWithinMonth, calculateCashBalance } from "../shared/cash-ledger.js";
+import { CARD_PURCHASE_SPLIT_RESOLVED_MESSAGE, prepareCardPurchaseSplit } from "../shared/card-purchase-split.js";
 import { decimal } from "../shared/money.js";
 import { findMonthSubcategory, lockMutableMonthForMutation } from "../shared/month-queries.js";
 import { DomainError } from "../shared/service-errors.js";
@@ -39,6 +40,18 @@ const INSTALLMENT_FUNDING_CARD_MESSAGE = "Este movimiento pagó cuotas de una ta
 
 type MonthlyCycleTransactionPorts = Omit<MonthlyCyclePorts, "transactionRunner">;
 
+/** Validates the requested split of a card purchase (rules S9/S10 and the template subcategory) and returns what to store. */
+const prepareSplit = async (txPorts: MonthlyCycleTransactionPorts, input: RecordExpenseInput) => {
+  if (!input.split) return undefined;
+
+  const split = prepareCardPurchaseSplit(input, input.split);
+  if (!await txPorts.movements.activeTemplateSubcategoryExists(split.nextTemplateSubcategoryId)) {
+    throw new DomainError(404, "No se encontró la subcategoría del mes siguiente en la plantilla.");
+  }
+
+  return split;
+};
+
 /**
  * Records an expense inside a transaction the caller already opened: locks the mutable month, checks the
  * subcategory, the date and (for cash) the balance. `movementId` lets the caller reference the new expense.
@@ -52,6 +65,7 @@ export const recordExpenseInTransaction = async (txPorts: MonthlyCycleTransactio
 
   assertExpenseDateWithinMonth(input.occurredAt, existingMonth);
   const occurredAt = businessDateToPrisma(input.occurredAt);
+  const cardPurchaseSplit = await prepareSplit(txPorts, input);
 
   if (input.paymentMethod === PaymentMethod.CASH && calculateCashBalance(existingMonth.movements) < input.amount) {
     throw new DomainError(409, "Efectivo insuficiente para este gasto.");
@@ -71,6 +85,7 @@ export const recordExpenseInTransaction = async (txPorts: MonthlyCycleTransactio
     monthId: input.monthId,
     sourceSubcategoryId: input.sourceSubcategoryId,
     creditCardId: input.creditCardId ?? null,
+    ...(cardPurchaseSplit ? { cardPurchaseSplit } : {}),
   });
 };
 
@@ -113,6 +128,11 @@ export const createMovementService = (dependencies: MonthlyCycleWorkflowDependen
         assertExpenseDateWithinMonth(input.occurredAt, existingMonth);
         const occurredAt = businessDateToPrisma(input.occurredAt);
 
+        // While the deferred part is pending the split can be changed or removed (S7); resolving it locks it (T2).
+        const existingSplit = existingExpense.cardPurchaseSplit ?? null;
+        if (existingSplit && existingSplit.status !== "PENDING") throw new DomainError(409, CARD_PURCHASE_SPLIT_RESOLVED_MESSAGE);
+        const cardPurchaseSplit = await prepareSplit(txPorts, input);
+
         const movementsWithoutCurrentExpense = existingMonth.movements.filter((movement) => movement.id !== existingExpense.id);
         if (input.paymentMethod === PaymentMethod.CASH && calculateCashBalance(movementsWithoutCurrentExpense) < input.amount) {
           throw new DomainError(409, "Efectivo insuficiente para este gasto.");
@@ -130,6 +150,7 @@ export const createMovementService = (dependencies: MonthlyCycleWorkflowDependen
           paymentMethod: input.paymentMethod,
           sourceSubcategoryId: input.sourceSubcategoryId,
           creditCardId: input.creditCardId ?? null,
+          ...(cardPurchaseSplit ? { cardPurchaseSplit } : existingSplit ? { cardPurchaseSplit: null } : {}),
         });
 
         return txPorts.months.findById(input.monthId);

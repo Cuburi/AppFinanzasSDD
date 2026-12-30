@@ -6,6 +6,20 @@ Una tarjeta tiene emisor, nombre, cupo opcional, **día de corte** y **día de p
 
 Un gasto con tarjeta se descuenta del **Disponible del mes** en el momento en que se registra, como cualquier gasto sin efectivo. La app trata la compra con tarjeta como dinero ya comprometido.
 
+## Repartir una compra con tarjeta entre este mes y el siguiente
+
+Una compra con tarjeta a **una sola cuota** se puede repartir entre el mes activo y el siguiente, para aprovechar las fechas de corte y pago: se registra **un solo gasto por el monto completo** y se indica cuánto del gasto corresponde al mes siguiente y en qué subcategoría de la plantilla (solo este mes y el siguiente, nunca más meses; para más cuotas se usan las compras a cuotas).
+
+> Estado: esta primera entrega (T1) cubre el registro, la corrección y la vista. La parte del mes siguiente queda **pendiente**; resolverla al abrir el mes siguiente ("Aplicar" o "Pagar desde un bolsillo"), mostrarla como descontada del Disponible del mes siguiente y los bloqueos (no se puede cerrar ese mes ni pagar el extracto mientras haya una parte pendiente) llegan en la siguiente entrega (T2).
+
+- **Qué se puede repartir.** Solo gastos **sin efectivo con tarjeta** (`paymentMethod: NON_CASH` y `creditCardId`), con fecha dentro del mes activo (las reglas de siempre: mes no cerrado, tarjeta activa). Efectivo, gastos sin tarjeta y las compras a cuotas no se reparten: 400 "Solo las compras con tarjeta de crédito se pueden repartir entre este mes y el siguiente."
+- **Montos.** El cuerpo del gasto acepta `split: { "nextMonthAmount": 50000, "nextSubcategoryId": "<id de subcategoría de la plantilla>" }`. La parte de este mes es el monto menos `nextMonthAmount`; **las dos partes deben ser mayores que cero** (400 "La parte del mes siguiente debe ser mayor que cero." / 400 "La parte de este mes debe ser mayor que cero: el monto del mes siguiente debe ser menor que el total de la compra."). La subcategoría debe existir y estar activa en la plantilla (404 "No se encontró la subcategoría del mes siguiente en la plantilla."): las subcategorías de un mes se crean al abrirlo, así que la del mes siguiente se guarda como referencia a la plantilla hasta que ese mes exista.
+- **Este mes cuenta solo su parte.** El gasto conserva el monto completo y la tarjeta, pero el Disponible del mes, el saldo de la subcategoría del gasto y el gasto del reporte básico descuentan solo la parte de este mes.
+- **El extracto no cambia.** La compra cuenta una sola vez, por su monto completo, en el extracto de su periodo (el banco la cobra junta): el resumen de gastos de la tarjeta suma el gasto tal cual.
+- **Corregir mientras está pendiente.** Se puede editar el gasto (incluso cambiar o quitar el reparto: `PATCH` sin `split` o con `split: null` lo quita) o borrarlo (el reparto se borra con él). Si el reparto ya no está pendiente, 409 "La parte del mes siguiente ya se resolvió; no se puede cambiar el reparto." Los bloqueos de monto, fecha y tarjeta tras resolver llegan en T2.
+- **Vista.** El historial de gastos (`GET /api/months/:id/expenses`) agrega `split` a las compras repartidas: `{ currentMonthAmount, nextMonthAmount, nextSubcategory: { id, name } | null, status }` (`status` empieza en `PENDING`; los demás —`APPLIED`, `POCKET`, `EXTERNAL`— los usa T2), para mostrar "$X este mes · $Y en <mes siguiente>". Sin reparto el campo no aparece.
+- **Datos.** Tabla `CardPurchaseSplit` (migración aditiva `20261230000000_card_purchase_split`): un registro por gasto (borrado en cascada con el gasto), `nextMonthAmount` mayor que cero (restricción `CHECK`), subcategoría de la plantilla del mes siguiente (si se quita de la plantilla queda vacía y T2 pedirá elegir otra al resolver), estado, movimiento de resolución y fecha de resolución opcionales.
+
 ## Extractos
 
 Con el día de corte y el día de pago la app calcula, para cada tarjeta activa:

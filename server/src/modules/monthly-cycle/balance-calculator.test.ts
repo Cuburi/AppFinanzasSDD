@@ -209,3 +209,58 @@ test("calculateMonthBalances accumulates multiple post-backfill available deposi
   assert.equal(balances.availableMoney, 60);
   assert.equal(balances.pocketBalances.get("emergency"), 20);
 });
+
+test("calculateMonthBalances counts only the current part of a split card purchase", () => {
+  const balances = calculateMonthBalances({
+    openingBalance: amount(0),
+    incomes: [{ amount: amount(1000) }],
+    categories: [{ subcategories: [{ id: "food", plannedAmount: amount(300) }] }],
+    movements: [
+      {
+        type: MovementType.EXPENSE,
+        paymentMethod: PaymentMethod.NON_CASH,
+        amount: amount(100),
+        sourceSubcategoryId: "food",
+        targetSubcategoryId: null,
+        sourcePocketId: null,
+        targetPocketId: null,
+        cardPurchaseSplit: { nextMonthAmount: amount(40) },
+      },
+    ],
+  });
+
+  assert.equal(balances.availableMoney, 940);
+  assert.equal(balances.subcategoryBalances.get("food"), 240);
+});
+
+test("calculateMonthBalances keeps whole-amount behavior when a purchase has no split", () => {
+  const movement = {
+    type: MovementType.EXPENSE,
+    paymentMethod: PaymentMethod.NON_CASH,
+    amount: amount(100),
+    sourceSubcategoryId: "food",
+    targetSubcategoryId: null,
+    sourcePocketId: null,
+    targetPocketId: null,
+  };
+  const month = { incomes: [{ amount: amount(1000) }], categories: [{ subcategories: [{ id: "food", plannedAmount: amount(300) }] }] };
+
+  for (const cardPurchaseSplit of [undefined, null]) {
+    const balances = calculateMonthBalances({ ...month, movements: [{ ...movement, cardPurchaseSplit }] });
+    assert.equal(balances.availableMoney, 900);
+    assert.equal(balances.subcategoryBalances.get("food"), 200);
+  }
+});
+
+test("calculateMonthBalances treats an applied split the same as a pending one for the purchase month", () => {
+  const balances = calculateMonthBalances({
+    incomes: [{ amount: amount(1000) }],
+    categories: [{ subcategories: [{ id: "food", plannedAmount: amount(300) }] }],
+    movements: [{
+      type: MovementType.EXPENSE, paymentMethod: PaymentMethod.NON_CASH, amount: amount(100), sourceSubcategoryId: "food",
+      targetSubcategoryId: null, sourcePocketId: null, targetPocketId: null, cardPurchaseSplit: { nextMonthAmount: amount(40), status: "APPLIED" },
+    }],
+  });
+
+  assert.equal(balances.availableMoney, 940);
+});

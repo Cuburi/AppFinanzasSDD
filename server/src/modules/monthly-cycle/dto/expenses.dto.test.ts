@@ -56,3 +56,21 @@ test("expense DTO parsing accepts only the explicit uncategorized history filter
   });
   assert.throws(() => parseExpenseHistoryQueryInput("month-1", { classification: "uncategorized" }), /La clasificación debe ser UNCATEGORIZED/i);
 });
+
+test("expense DTO parsing reads the optional split of a card purchase on record and update", () => {
+  const base = { amount: 100, occurredAt: "2026-05-10", paymentMethod: PaymentMethod.NON_CASH, creditCardId: "card-1" };
+  const split = { nextMonthAmount: 50, nextSubcategoryId: " tpl-sub-1 " };
+
+  assert.deepEqual(parseRecordExpenseInput("month-1", { ...base, split }).split, { nextMonthAmount: 50, nextSubcategoryId: "tpl-sub-1" });
+  assert.deepEqual(parseUpdateExpenseInput("month-1", "expense-1", { ...base, split }).split, { nextMonthAmount: 50, nextSubcategoryId: "tpl-sub-1" });
+  assert.equal("split" in parseRecordExpenseInput("month-1", base), false);
+  assert.equal(parseRecordExpenseInput("month-1", { ...base, split: null }).split, null);
+});
+
+test("expense DTO parsing rejects a malformed split with Spanish messages", () => {
+  const base = { amount: 100, occurredAt: "2026-05-10", paymentMethod: PaymentMethod.NON_CASH, creditCardId: "card-1" };
+
+  assert.throws(() => parseRecordExpenseInput("month-1", { ...base, split: "50" }), { message: "El reparto debe indicar la parte del mes siguiente y su subcategoría." });
+  assert.throws(() => parseRecordExpenseInput("month-1", { ...base, split: { nextMonthAmount: 0, nextSubcategoryId: "t" } }), { message: "Parte del mes siguiente debe ser mayor que cero." });
+  assert.throws(() => parseRecordExpenseInput("month-1", { ...base, split: { nextMonthAmount: 50 } }), { message: "Subcategoría del mes siguiente: valor obligatorio." });
+});

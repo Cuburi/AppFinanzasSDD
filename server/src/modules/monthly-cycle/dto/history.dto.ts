@@ -1,5 +1,14 @@
 import type { MovementType, PaymentMethod } from "../application/monthly-cycle-types.js";
 
+/** Deferred part of a split card purchase: "$currentMonthAmount este mes · $nextMonthAmount en el mes siguiente". */
+export type ExpenseSplitView = {
+  currentMonthAmount: number;
+  nextMonthAmount: number;
+  /** Template subcategory chosen for the next month; null if the template no longer has it. */
+  nextSubcategory: { id: string; name: string } | null;
+  status: "PENDING" | "APPLIED" | "POCKET" | "EXTERNAL";
+};
+
 export type ExpenseHistoryItemView = {
   id: string;
   occurredAt: string;
@@ -9,6 +18,8 @@ export type ExpenseHistoryItemView = {
   creditCardId: string | null;
   category: { id: string; name: string } | null;
   subcategory: { id: string; name: string } | null;
+  /** Present only on card purchases split between this month and the next. */
+  split?: ExpenseSplitView;
 };
 
 export type ExpenseHistoryView = {

@@ -58,7 +58,12 @@ export type MovementPaymentLinks = {
   fundedCardInstallments: boolean;
 };
 
+/** Deferred part of a split card purchase to store with its purchase movement (always created PENDING). */
+export type CardPurchaseSplitData = { nextMonthAmount: MonthlyCycleMoney; nextTemplateSubcategoryId: string };
+
 export interface MovementRepositoryPort {
+  /** True when the template subcategory exists and is active; the next month's subcategory is chosen from the template. */
+  activeTemplateSubcategoryExists(templateSubcategoryId: string): Promise<boolean>;
   findById(movementId: string): Promise<MovementRecord | null>;
   findPaymentLinks(movementId: string): Promise<MovementPaymentLinks>;
   create(args: {
@@ -76,6 +81,8 @@ export interface MovementRepositoryPort {
     targetPocketId?: string | null;
     externalSourceLabel?: string | null;
     creditCardId?: string | null;
+    /** Stores the split of a card purchase together with it. */
+    cardPurchaseSplit?: CardPurchaseSplitData;
   }): Promise<void>;
   updateExpense(input: {
     expenseId: string;
@@ -85,6 +92,8 @@ export interface MovementRepositoryPort {
     paymentMethod: MonthlyCyclePaymentMethod;
     sourceSubcategoryId: string | null;
     creditCardId?: string | null;
+    /** undefined leaves the split as is; null removes it; a value creates or replaces it. */
+    cardPurchaseSplit?: CardPurchaseSplitData | null;
   }): Promise<void>;
   delete(movementId: string): Promise<void>;
   findExpenseHistory(input: ExpenseHistoryQueryInput): Promise<MovementRecord[]>;

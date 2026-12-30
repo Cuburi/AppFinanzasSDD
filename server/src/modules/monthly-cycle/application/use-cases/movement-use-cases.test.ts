@@ -50,9 +50,9 @@ const month = {
   movements: [],
 };
 
-const createMovementPorts = (period = { year: 2026, month: 5 }) => {
+const createMovementPorts = (period = { year: 2026, month: 5 }, templateSubcategoryIds: string[] = ["tpl-next"]) => {
   const calls: unknown[] = [], created: unknown[] = [], updated: { occurredAt: Date }[] = [];
-  let storedExpense: { id: string; type: MovementType; monthId: string; occurredAt: Date; amount?: Prisma.Decimal; creditCardId?: string | null } = { id: "expense-1", type: MovementType.EXPENSE, monthId: month.id, occurredAt: new Date("2026-05-10T00:00:00.000Z"), amount: amount(75), creditCardId: null };
+  let storedExpense: { id: string; type: MovementType; monthId: string; occurredAt: Date; amount?: Prisma.Decimal; creditCardId?: string | null; cardPurchaseSplit?: { nextMonthAmount: Prisma.Decimal; nextTemplateSubcategoryId: string | null; status: "PENDING" | "APPLIED" | "POCKET" | "EXTERNAL" } | null } = { id: "expense-1", type: MovementType.EXPENSE, monthId: month.id, occurredAt: new Date("2026-05-10T00:00:00.000Z"), amount: amount(75), creditCardId: null };
   let links = { paidInCardStatement: false, fundedCardInstallments: false };
   let lockCalls = 0;
   const txPorts = {
@@ -68,6 +68,9 @@ const createMovementPorts = (period = { year: 2026, month: 5 }) => {
       },
     },
     movements: {
+      async activeTemplateSubcategoryExists(id: string) {
+        return templateSubcategoryIds.includes(id);
+      },
       async findById(movementId: string) {
         calls.push(["tx.movements.findById", movementId]);
         return { ...storedExpense, id: movementId };
@@ -78,7 +81,7 @@ const createMovementPorts = (period = { year: 2026, month: 5 }) => {
       async create(args: { type: MovementType; amount: Prisma.Decimal; targetPocketId?: string | null; creditCardId?: string | null }) {
         created.push(args); calls.push(["tx.movements.create", args.type, args.amount.toString(), args.targetPocketId ?? null, args.creditCardId ?? null]);
       },
-      async updateExpense(input: { expenseId: string; amount: Prisma.Decimal; occurredAt: Date; creditCardId?: string | null }) {
+      async updateExpense(input: { expenseId: string; amount: Prisma.Decimal; occurredAt: Date; creditCardId?: string | null; cardPurchaseSplit?: unknown }) {
         updated.push(input);
         storedExpense = { ...storedExpense, occurredAt: input.occurredAt };
         calls.push(["tx.movements.updateExpense", input.expenseId, input.amount.toString(), input.creditCardId ?? null]);
@@ -619,4 +622,94 @@ test("updateExpense refuses to attach a card to an installment funding expense, 
     message: "Este movimiento pagó cuotas de una tarjeta de crédito; no se le puede asignar una tarjeta.",
   });
   assert.deepEqual(updated, []);
+});
+
+const splitCardExpense = { monthId: "month-1", sourceSubcategoryId: "sub-market", amount: 100, occurredAt: "2026-05-10", paymentMethod: PaymentMethod.NON_CASH, creditCardId: "card-1" };
+const validSplit = { nextMonthAmount: 40, nextSubcategoryId: "tpl-next" };
+const rejectsSplit = async (run: () => Promise<unknown>, status: number, message: string) =>
+  assert.rejects(run, (error: Error & { statusCode?: number }) => error.message === message && error.statusCode === status);
+
+test("recordExpense stores a card purchase split keeping the full amount and the card", async () => {
+  const { ports, created, calls } = createMovementPorts();
+
+  await createMovementUseCases(ports).recordExpense({ ...splitCardExpense, split: validSplit });
+
+  assert.equal(created.length, 1);
+  const args = created[0] as { amount: Prisma.Decimal; creditCardId: string | null; cardPurchaseSplit?: { nextMonthAmount: { toString(): string }; nextTemplateSubcategoryId: string } };
+  assert.equal(args.amount.toString(), "100");
+  assert.equal(args.creditCardId, "card-1");
+  assert.equal(args.cardPurchaseSplit?.nextMonthAmount.toString(), "40");
+  assert.equal(args.cardPurchaseSplit?.nextTemplateSubcategoryId, "tpl-next");
+  assert.ok(calls.some((call) => (call as string[])[0] === "tx.creditCards.ensureCreditCardIsActive"));
+});
+
+test("recordExpense without split passes no split to the port", async () => {
+  const { ports, created } = createMovementPorts();
+
+  await createMovementUseCases(ports).recordExpense(splitCardExpense);
+
+  assert.equal("cardPurchaseSplit" in (created[0] as object), false);
+});
+
+test("recordExpense rejects splits that are not card purchases (S9)", async () => {
+  const { ports, created } = createMovementPorts();
+  const useCases = createMovementUseCases(ports);
+  const message = "Solo las compras con tarjeta de crédito se pueden repartir entre este mes y el siguiente.";
+
+  await rejectsSplit(() => useCases.recordExpense({ ...splitCardExpense, paymentMethod: PaymentMethod.CASH, split: validSplit }), 400, message);
+  await rejectsSplit(() => useCases.recordExpense({ ...splitCardExpense, creditCardId: null, split: validSplit }), 400, message);
+  assert.equal(created.length, 0);
+});
+
+test("recordExpense requires both parts of a split to be greater than zero (S10)", async () => {
+  const { ports, created } = createMovementPorts();
+  const useCases = createMovementUseCases(ports);
+
+  await rejectsSplit(() => useCases.recordExpense({ ...splitCardExpense, split: { ...validSplit, nextMonthAmount: 0 } }), 400, "La parte del mes siguiente debe ser mayor que cero.");
+  await rejectsSplit(() => useCases.recordExpense({ ...splitCardExpense, split: { ...validSplit, nextMonthAmount: 100 } }), 400, "La parte de este mes debe ser mayor que cero: el monto del mes siguiente debe ser menor que el total de la compra.");
+  await rejectsSplit(() => useCases.recordExpense({ ...splitCardExpense, split: { ...validSplit, nextMonthAmount: 130 } }), 400, "La parte de este mes debe ser mayor que cero: el monto del mes siguiente debe ser menor que el total de la compra.");
+  assert.equal(created.length, 0);
+});
+
+test("recordExpense rejects a next-month subcategory missing from the template and dates outside the month", async () => {
+  const { ports, created } = createMovementPorts();
+  const useCases = createMovementUseCases(ports);
+
+  await rejectsSplit(() => useCases.recordExpense({ ...splitCardExpense, split: { ...validSplit, nextSubcategoryId: "tpl-gone" } }), 404, "No se encontró la subcategoría del mes siguiente en la plantilla.");
+  await rejectsSplit(() => useCases.recordExpense({ ...splitCardExpense, occurredAt: "2026-06-02", split: validSplit }), 400, "La fecha del gasto debe estar dentro del mes vinculado.");
+  assert.equal(created.length, 0);
+});
+
+test("updateExpense changes, removes or leaves the pending split of a card purchase (S7)", async () => {
+  const stored = { id: "expense-1", type: MovementType.EXPENSE, monthId: "month-1", occurredAt: new Date("2026-05-10T00:00:00.000Z"), amount: amount(100), creditCardId: "card-1",
+    cardPurchaseSplit: { nextMonthAmount: amount(40), nextTemplateSubcategoryId: "tpl-next", status: "PENDING" as const } };
+  const run = async (input: Record<string, unknown>, storedExpense: typeof stored | Omit<typeof stored, "cardPurchaseSplit"> = stored) => {
+    const fixture = createMovementPorts();
+    fixture.setStoredExpense(storedExpense as never);
+    await createMovementUseCases(fixture.ports).updateExpense({ ...splitCardExpense, expenseId: "expense-1", ...input } as never);
+    return fixture.updated[0] as unknown as { cardPurchaseSplit?: { nextMonthAmount: { toString(): string } } | null };
+  };
+
+  assert.equal((await run({ split: { nextMonthAmount: 30, nextSubcategoryId: "tpl-next" } })).cardPurchaseSplit?.nextMonthAmount.toString(), "30");
+  assert.equal((await run({})).cardPurchaseSplit, null);
+  assert.equal((await run({ split: null })).cardPurchaseSplit, null);
+  const { cardPurchaseSplit: _omit, ...withoutSplit } = stored;
+  assert.equal("cardPurchaseSplit" in (await run({}, withoutSplit)), false);
+  assert.equal((await run({ split: validSplit }, withoutSplit)).cardPurchaseSplit?.nextMonthAmount.toString(), "40");
+});
+
+test("updateExpense validates the split rules and refuses a split that is no longer pending", async () => {
+  const stored = { id: "expense-1", type: MovementType.EXPENSE, monthId: "month-1", occurredAt: new Date("2026-05-10T00:00:00.000Z"), amount: amount(100), creditCardId: "card-1",
+    cardPurchaseSplit: { nextMonthAmount: amount(40), nextTemplateSubcategoryId: "tpl-next", status: "PENDING" as const } };
+  const fixture = createMovementPorts();
+  fixture.setStoredExpense(stored);
+  const useCases = createMovementUseCases(fixture.ports);
+
+  await rejectsSplit(() => useCases.updateExpense({ ...splitCardExpense, expenseId: "expense-1", paymentMethod: PaymentMethod.CASH, split: validSplit }), 400, "Solo las compras con tarjeta de crédito se pueden repartir entre este mes y el siguiente.");
+  await rejectsSplit(() => useCases.updateExpense({ ...splitCardExpense, expenseId: "expense-1", amount: 40, split: validSplit }), 400, "La parte de este mes debe ser mayor que cero: el monto del mes siguiente debe ser menor que el total de la compra.");
+  assert.equal(fixture.updated.length, 0);
+
+  fixture.setStoredExpense({ ...stored, cardPurchaseSplit: { ...stored.cardPurchaseSplit, status: "APPLIED" } });
+  await rejectsSplit(() => useCases.updateExpense({ ...splitCardExpense, expenseId: "expense-1", split: validSplit }), 409, "La parte del mes siguiente ya se resolvió; no se puede cambiar el reparto.");
+  assert.equal(fixture.updated.length, 0);
 });

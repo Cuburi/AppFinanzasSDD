@@ -231,7 +231,7 @@ test("monthly-cycle Prisma movements persist null classifications and filter unc
   assert.deepEqual(calls, [
     ["create", { data: { type: "EXPENSE", amount: amount(75), monthId: "month-1", sourceSubcategoryId: null, creditCardId: "card-1" } }],
     ["update", { where: { id: "expense-1" }, data: { amount: amount(90), description: undefined, occurredAt: new Date("2026-05-11T00:00:00.000Z"), paymentMethod: "NON_CASH", sourceSubcategoryId: null, creditCardId: null } }],
-    ["findMany", { where: { monthId: "month-1", type: "EXPENSE", sourceSubcategoryId: null }, orderBy: [{ occurredAt: "desc" }, { createdAt: "desc" }] }],
+    ["findMany", { where: { monthId: "month-1", type: "EXPENSE", sourceSubcategoryId: null }, orderBy: [{ occurredAt: "desc" }, { createdAt: "desc" }], include: { cardPurchaseSplit: { include: { nextTemplateSubcategory: { select: { id: true, name: true } } } } } }],
   ]);
 });
 
@@ -569,4 +569,32 @@ test("monthly-cycle serializable runner isolates observers that throw during ret
     statusCode: 409,
   });
   assert.equal(exhaustionAttempts, 3);
+});
+
+test("monthly-cycle Prisma movements store, replace and remove the card purchase split with the purchase", async () => {
+  const calls: unknown[] = [];
+  const db: any = {
+    movement: {
+      async create(args: unknown) { calls.push(["create", args]); },
+      async update(args: unknown) { calls.push(["update", args]); },
+    },
+    templateSubcategory: {
+      async findFirst(args: unknown) { calls.push(["findFirst", args]); return { id: "tpl-1" }; },
+    },
+  };
+  const ports = createMonthlyCyclePrismaAdapters(db);
+  const split = { nextMonthAmount: amount(40), nextTemplateSubcategoryId: "tpl-1" };
+  const edit = { expenseId: "expense-1", amount: amount(100), occurredAt: new Date("2026-05-11T00:00:00.000Z"), paymentMethod: "NON_CASH" as const, sourceSubcategoryId: null, creditCardId: "card-1" };
+
+  assert.equal(await ports.movements.activeTemplateSubcategoryExists("tpl-1"), true);
+  await ports.movements.create({ type: "EXPENSE", amount: amount(100), monthId: "month-1", sourceSubcategoryId: null, creditCardId: "card-1", cardPurchaseSplit: split });
+  await ports.movements.updateExpense({ ...edit, cardPurchaseSplit: split });
+  await ports.movements.updateExpense({ ...edit, cardPurchaseSplit: null });
+
+  const [, create, replace, remove] = calls as Array<[string, { data: Record<string, unknown> }]>;
+  assert.deepEqual(calls[0], ["findFirst", { where: { id: "tpl-1", active: true }, select: { id: true } }]);
+  assert.equal(create![1].data.creditCardId, "card-1");
+  assert.deepEqual(create![1].data.cardPurchaseSplit, { create: { nextMonthAmount: amount(40), nextTemplateSubcategoryId: "tpl-1" } });
+  assert.deepEqual(replace![1].data.cardPurchaseSplit, { upsert: { create: { nextMonthAmount: amount(40), nextTemplateSubcategoryId: "tpl-1" }, update: { nextMonthAmount: amount(40), nextTemplateSubcategoryId: "tpl-1" } } });
+  assert.deepEqual(remove![1].data.cardPurchaseSplit, { delete: true });
 });
