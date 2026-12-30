@@ -61,7 +61,8 @@ test("a split card purchase counts only its current part in the month while the 
     const history = await service.listExpenseHistory({ monthId });
     const item = history.expenses.find((expense) => expense.id === movements[1]!.id)!;
     assert.equal(item.amount, 100_000);
-    assert.deepEqual(item.split, { currentMonthAmount: 60_000, nextMonthAmount: 40_000, nextSubcategory: { id: hogar!.id, name: "Hogar" }, status: "PENDING" });
+    assert.match(item.split!.id, /.+/);
+    assert.deepEqual({ ...item.split, id: undefined }, { id: undefined, currentMonthAmount: 60_000, nextMonthAmount: 40_000, nextSubcategory: { id: hogar!.id, name: "Hogar" }, status: "PENDING" });
     assert.equal("split" in history.expenses.find((expense) => expense.id === plainExpense.id)!, false);
     assert.equal((await service.getBasicReport(monthId)).summary.totalSpentNonCash, 160_000);
 

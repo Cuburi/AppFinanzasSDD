@@ -13,6 +13,8 @@ type MonthShape = {
       plannedAmount: MonthlyCycleMoney;
     }>;
   }>;
+  /** Pending parts of last month's split purchases: Disponible already has them deducted (S6). */
+  pendingCardPurchaseSplits?: Array<{ nextMonthAmount: MonthlyCycleMoney }>;
   movements: Array<{
     type: MovementType;
     paymentMethod?: PaymentMethod | null;
@@ -106,10 +108,13 @@ export const calculateMonthBalances = (month: MonthShape) => {
     }
   }
 
+  const pendingSplitsAmount = roundMoney((month.pendingCardPurchaseSplits ?? []).reduce((total, split) => total + decimalToNumber(split.nextMonthAmount), 0));
+
   return {
     subcategoryBalances,
     pocketBalances,
     monthlyIncomeTotal,
-    availableMoney: roundMoney(decimalToNumber(month.openingBalance ?? { toString: () => "0" }) + monthlyIncomeTotal - monthOutflows),
+    pendingSplitsAmount,
+    availableMoney: roundMoney(decimalToNumber(month.openingBalance ?? { toString: () => "0" }) + monthlyIncomeTotal - monthOutflows - pendingSplitsAmount),
   };
 };

@@ -1,6 +1,6 @@
 import { PaymentMethod } from "../application/monthly-cycle-types.js";
 
-import type { CashSummaryView, ExpenseHistoryView, ExpenseSplitView, MonthView, TemplateView } from "../dto/index.js";
+import type { CashSummaryView, ExpenseHistoryView, ExpenseSplitView, MonthView, PendingCardPurchaseSplitView, TemplateView } from "../dto/index.js";
 import { calculateMonthBalances } from "../balance-calculator.js";
 import { currentMonthExpenseAmount } from "../shared/card-purchase-split.js";
 import { calculateCashBalance } from "../shared/cash-ledger.js";
@@ -25,6 +25,26 @@ export const mapTemplate = (categories: TemplateCategoryRecord[]): TemplateView 
   })),
 });
 
+/** Pending parts with the month subcategory mapped through the template subcategory chosen at registration (S3). */
+export const mapPendingSplits = (month: MonthRecord): PendingCardPurchaseSplitView[] =>
+  (month.pendingCardPurchaseSplits ?? []).map((split) => {
+    const subcategory = split.nextTemplateSubcategoryId
+      ? month.categories.flatMap((category) => category.subcategories).find((candidate) => candidate.templateSubcategoryId === split.nextTemplateSubcategoryId)
+      : undefined;
+
+    return {
+      id: split.id,
+      movementId: split.movementId,
+      description: split.movement.description,
+      purchaseAmount: decimalToNumber(split.movement.amount),
+      amount: decimalToNumber(split.nextMonthAmount),
+      purchaseDate: businessDateFromPrisma(split.movement.occurredAt),
+      creditCardId: split.movement.creditCardId,
+      creditCardName: split.movement.creditCard?.name ?? null,
+      subcategory: subcategory ? { id: subcategory.id, name: subcategory.name } : null,
+    };
+  });
+
 export const mapMonth = (month: MonthRecord): MonthView => {
   const balances = calculateMonthBalances(month);
   const incomes = month.incomes ?? [];
@@ -48,6 +68,7 @@ export const mapMonth = (month: MonthRecord): MonthView => {
     })),
     monthlyIncomeTotal: balances.monthlyIncomeTotal,
     availableMoney: balances.availableMoney,
+    ...(balances.pendingSplitsAmount > 0 ? { pendingSplits: mapPendingSplits(month), pendingSplitsAmount: balances.pendingSplitsAmount } : {}),
     openingBalance: month.openingBalance ? decimalToNumber(month.openingBalance) : 0,
     openingSourceMonthId: month.openingSourceMonthId ?? null,
     closureAllocation: month.closureCarryAmount != null && month.closureExcludedAmount != null
@@ -85,6 +106,7 @@ const mapExpenseSplit = (movement: MovementHistoryRecord): { split?: ExpenseSpli
 
   return {
     split: {
+      id: split.id,
       currentMonthAmount: currentMonthExpenseAmount(movement),
       nextMonthAmount: decimalToNumber(split.nextMonthAmount),
       nextSubcategory: split.nextTemplateSubcategory ? { id: split.nextTemplateSubcategory.id, name: split.nextTemplateSubcategory.name } : null,

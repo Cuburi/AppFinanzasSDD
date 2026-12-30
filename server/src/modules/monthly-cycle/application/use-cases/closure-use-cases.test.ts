@@ -238,3 +238,44 @@ test("closeMonth keeps closure validation and month close inside the transaction
     ["tx.months.close", "month-1"],
   ]);
 });
+
+const PENDING_CLOSURE_MESSAGE = "Tenés partes de compras con tarjeta pendientes de este mes; aplicalas o pagalas desde un bolsillo antes de cerrar.";
+const pendingSplit = {
+  id: "split-1", movementId: "expense-prev", nextMonthAmount: amount(40), nextTemplateSubcategoryId: "tpl-market",
+  movement: { description: "TV", amount: amount(100), occurredAt: new Date("2026-04-28T00:00:00.000Z"), creditCardId: "card-1", creditCard: { name: "Visa" } },
+};
+
+test("the closure review blocks closing while a part of last month's card purchase is pending (S6)", async () => {
+  const withPending = { ...balancedMonth, incomes: [{ ...balancedMonth.incomes[0]!, amount: amount(340) }], pendingCardPurchaseSplits: [pendingSplit] } as MonthRecord;
+  const { ports } = createClosurePorts(withPending);
+
+  const review = await createClosureUseCases(ports).getClosureReview(withPending.id);
+
+  assert.equal(review.canClose, false);
+  assert.equal(review.pendingSplitsAmount, 40);
+  assert.equal(review.pendingSplitsBlocker, PENDING_CLOSURE_MESSAGE);
+  assert.equal(review.pendingSplits?.length, 1);
+  assert.equal(review.availableMoney, 0);
+});
+
+test("closeMonth refuses a month with a pending split before any other check, with or without allocation", async () => {
+  const withPending = { ...balancedMonth, pendingCardPurchaseSplits: [pendingSplit] } as MonthRecord;
+
+  for (const allocation of [undefined, { carryAmount: 0, excludedAmount: 0, shortfallAmount: 40, acknowledgedWarningsKey: "x" }] as const) {
+    const { ports, calls } = createClosurePorts(withPending);
+    await assert.rejects(() => createClosureUseCases(ports).closeMonth(withPending.id, allocation), { statusCode: 409, message: PENDING_CLOSURE_MESSAGE });
+    assert.equal(calls.some((call) => Array.isArray(call) && call[0] === "tx.months.close"), false);
+  }
+});
+
+test("a month without pending splits keeps its closure review and closes as before", async () => {
+  const { ports, calls } = createClosurePorts(balancedMonth);
+  const review = await createClosureUseCases(ports).getClosureReview(balancedMonth.id);
+
+  assert.equal("pendingSplits" in review, false);
+  assert.equal("pendingSplitsAmount" in review, false);
+  assert.equal("pendingSplitsBlocker" in review, false);
+  assert.equal(review.canClose, true);
+  await createClosureUseCases(ports).closeMonth(balancedMonth.id);
+  assert.equal(calls.some((call) => Array.isArray(call) && call[0] === "tx.months.close"), true);
+});

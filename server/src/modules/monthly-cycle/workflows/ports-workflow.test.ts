@@ -127,8 +127,15 @@ test("movement workflow validates pocket deposits through ports inside the trans
         return null;
       },
       async findPaymentLinks() {
-        return { paidInCardStatement: false, fundedCardInstallments: false };
+        return { paidInCardStatement: false, fundedCardInstallments: false, resolvesCardPurchaseSplit: false };
       },
+      async cardStatementHasPayments() {
+        return false;
+      },
+      async lockCardPurchaseSplit() {
+        return null;
+      },
+      async resolveCardPurchaseSplit() {},
       async create(args) {
         calls.push(["movements.create", args.type, args.amount.toString(), args.targetPocketId]);
       },

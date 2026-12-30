@@ -598,3 +598,98 @@ test("monthly-cycle Prisma movements store, replace and remove the card purchase
   assert.deepEqual(replace![1].data.cardPurchaseSplit, { upsert: { create: { nextMonthAmount: amount(40), nextTemplateSubcategoryId: "tpl-1" }, update: { nextMonthAmount: amount(40), nextTemplateSubcategoryId: "tpl-1" } } });
   assert.deepEqual(remove![1].data.cardPurchaseSplit, { delete: true });
 });
+
+const pendingSplitRow = { id: "split-1", movementId: "expense-prev", nextMonthAmount: amount(40), nextTemplateSubcategoryId: "tpl-1", movement: { description: "TV", amount: amount(100), occurredAt: new Date("2026-04-28T00:00:00.000Z"), creditCardId: "card-1", creditCard: { name: "Visa" } } };
+
+const monthWithPendingDb = (month: Record<string, unknown>, splits: unknown[]) => {
+  const calls: unknown[] = [];
+  const db: any = {
+    async $queryRaw() { return [{ id: "month-1" }]; },
+    month: { async findUnique() { return month; }, async findFirst() { return month; } },
+    cardPurchaseSplit: { async findMany(args: unknown) { calls.push(args); return splits; } },
+  };
+  return { db, calls };
+};
+
+test("an active month loads the pending split parts of the previous calendar month through every read", async () => {
+  for (const [year, monthNumber, previous] of [[2026, 5, { year: 2026, month: 4 }], [2027, 1, { year: 2026, month: 12 }]] as const) {
+    const { db, calls } = monthWithPendingDb({ id: "month-1", year, month: monthNumber, status: MonthStatus.ACTIVE, categories: [], movements: [] }, [pendingSplitRow]);
+    const ports = createMonthlyCyclePrismaAdapters(db);
+
+    const reads = [await ports.months.findById("month-1"), await ports.months.lockForMutation("month-1"), await ports.ledger.read("month-1"), await ports.months.findActive()];
+
+    for (const read of reads) assert.deepEqual(read?.pendingCardPurchaseSplits, [pendingSplitRow]);
+    assert.equal(calls.length, 4);
+    assert.deepEqual(calls[0], {
+      where: { status: "PENDING", movement: { month: previous } },
+      include: { movement: { select: { description: true, amount: true, occurredAt: true, creditCardId: true, creditCard: { select: { name: true } } } } },
+      orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+    });
+  }
+});
+
+test("a month without pending parts, or a closed month, is returned exactly as stored", async () => {
+  const active = { id: "month-1", year: 2026, month: 5, status: MonthStatus.ACTIVE, categories: [], movements: [] };
+  const noPending = monthWithPendingDb(active, []);
+  assert.deepEqual(await createMonthlyCyclePrismaAdapters(noPending.db).months.findById("month-1"), active);
+
+  const closed = { ...active, status: MonthStatus.CLOSED };
+  const closedDb = monthWithPendingDb(closed, [pendingSplitRow]);
+  assert.deepEqual(await createMonthlyCyclePrismaAdapters(closedDb.db).months.findById("month-1"), closed);
+  assert.equal(closedDb.calls.length, 0);
+});
+
+test("payment links tell whether an expense resolved a split, and the statement check looks at stored payments of the period", async () => {
+  const queries: unknown[] = [];
+  const db: any = {
+    creditCardStatementPaymentPurchase: { async count() { return 0; } },
+    creditCardInstallment: { async count() { return 0; } },
+    cardPurchaseSplit: { async count(args: unknown) { queries.push(args); return 1; } },
+    async $queryRaw(query: { sql?: string; values?: unknown[] }) { queries.push(query); return [{ id: "statement-1" }]; },
+  };
+  const movements = createMonthlyCyclePrismaAdapters(db).movements;
+
+  assert.deepEqual(await movements.findPaymentLinks("expense-1"), { paidInCardStatement: false, fundedCardInstallments: false, resolvesCardPurchaseSplit: true });
+  assert.deepEqual(queries[0], { where: { resolutionMovementId: "expense-1" } });
+  assert.equal(await movements.cardStatementHasPayments({ creditCardId: "card-1", occurredAt: new Date("2026-05-10T00:00:00.000Z") }), true);
+  assert.match((queries[1] as { sql: string }).sql, /"CreditCardStatementPayment"/);
+  db.$queryRaw = async () => [];
+  assert.equal(await movements.cardStatementHasPayments({ creditCardId: "card-1", occurredAt: new Date("2026-05-10T00:00:00.000Z") }), false);
+});
+
+test("locking a split row returns its purchase and month, and null when it does not exist", async () => {
+  const raw: unknown[] = [];
+  let rows: unknown[] = [{ id: "split-1" }];
+  const db: any = {
+    async $queryRaw(query: unknown) { raw.push(query); return rows; },
+    cardPurchaseSplit: {
+      async findUnique(args: unknown) {
+        raw.push(args);
+        return { id: "split-1", status: "PENDING", nextMonthAmount: amount(40), nextTemplateSubcategoryId: "tpl-1", movement: { id: "expense-prev", description: "TV", amount: amount(100), occurredAt: new Date("2026-04-28T00:00:00.000Z"), monthId: "month-prev", creditCardId: "card-1", month: { year: 2026, month: 4 } } };
+      },
+    },
+  };
+  const movements = createMonthlyCyclePrismaAdapters(db).movements;
+
+  const locked = await movements.lockCardPurchaseSplit("split-1");
+
+  assert.match((raw[0] as { sql: string }).sql, /FROM "CardPurchaseSplit"[\s\S]*FOR UPDATE/);
+  assert.equal(locked?.status, "PENDING");
+  assert.deepEqual(locked?.movement.month, { year: 2026, month: 4 });
+  rows = [];
+  assert.equal(await movements.lockCardPurchaseSplit("missing"), null);
+});
+
+test("resolving a split is a guarded write: only a PENDING split changes, otherwise 409", async () => {
+  const writes: unknown[] = [];
+  let count = 1;
+  const db: any = { cardPurchaseSplit: { async updateMany(args: unknown) { writes.push(args); return { count }; } } };
+  const movements = createMonthlyCyclePrismaAdapters(db).movements;
+  const resolvedAt = new Date("2026-06-03T00:00:00.000Z");
+
+  await movements.resolveCardPurchaseSplit({ splitId: "split-1", status: "APPLIED", resolutionMovementId: "expense-9", resolvedAt });
+  assert.deepEqual(writes[0], { where: { id: "split-1", status: "PENDING" }, data: { status: "APPLIED", resolutionMovementId: "expense-9", resolvedAt } });
+
+  count = 0;
+  await assert.rejects(() => movements.resolveCardPurchaseSplit({ splitId: "split-1", status: "EXTERNAL", resolutionMovementId: null, resolvedAt }), { statusCode: 409 });
+});

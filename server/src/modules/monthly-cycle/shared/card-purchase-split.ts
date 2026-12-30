@@ -43,3 +43,13 @@ export const prepareCardPurchaseSplit = (
 
   return { nextMonthAmount: decimal(nextMonthAmount), nextTemplateSubcategoryId: split.nextSubcategoryId };
 };
+
+/** Closing the month that carries pending parts of last month's split purchases is refused (S6). */
+export const CARD_PURCHASE_SPLIT_PENDING_CLOSURE_MESSAGE = "Tenés partes de compras con tarjeta pendientes de este mes; aplicalas o pagalas desde un bolsillo antes de cerrar.";
+/** Once resolved, the purchase keeps its resolution: description and subcategory stay editable (S7). */
+export const CARD_PURCHASE_SPLIT_LOCKED_EDIT_MESSAGE = "La parte del mes siguiente ya se resolvió; no se puede cambiar el monto, la fecha ni la tarjeta.";
+export const CARD_PURCHASE_SPLIT_LOCKED_DELETE_MESSAGE = "La parte del mes siguiente ya se resolvió; no se puede borrar la compra.";
+/** The statement that contains the purchase already has a payment, so the split can no longer be created, changed or removed. */
+export const CARD_PURCHASE_SPLIT_STATEMENT_PAID_MESSAGE = "El extracto de esta compra ya tiene pagos; no se puede cambiar el reparto entre meses.";
+/** The expense or pocket withdrawal that resolved a split cannot be deleted or have its amount, date or card changed. */
+export const CARD_PURCHASE_SPLIT_RESOLUTION_LOCKED_MESSAGE = "Este movimiento resolvió la parte del mes siguiente de una compra con tarjeta; no se puede borrar ni cambiar el monto, la fecha o la tarjeta.";

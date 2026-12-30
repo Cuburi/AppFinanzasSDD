@@ -264,3 +264,31 @@ test("calculateMonthBalances treats an applied split the same as a pending one f
 
   assert.equal(balances.availableMoney, 940);
 });
+
+test("calculateMonthBalances deducts pending parts of last month's split purchases from Disponible and reports them", () => {
+  const month = { openingBalance: amount(0), incomes: [{ amount: amount(1000) }], categories: [{ subcategories: [{ id: "food", plannedAmount: amount(300) }] }], movements: [] };
+  const balances = calculateMonthBalances({ ...month, pendingCardPurchaseSplits: [{ nextMonthAmount: amount(40) }, { nextMonthAmount: amount(10.5) }] });
+
+  assert.equal(balances.availableMoney, 949.5);
+  assert.equal(balances.pendingSplitsAmount, 50.5);
+  // Subcategory balances do not change: the subcategory is chosen when the part is resolved.
+  assert.equal(balances.subcategoryBalances.get("food"), 300);
+});
+
+test("calculateMonthBalances is unchanged without pending splits", () => {
+  const month = { openingBalance: amount(5), incomes: [{ amount: amount(1000) }], categories: [{ subcategories: [{ id: "food", plannedAmount: amount(300) }] }], movements: [] };
+
+  for (const pendingCardPurchaseSplits of [undefined, []]) {
+    const balances = calculateMonthBalances({ ...month, pendingCardPurchaseSplits });
+    assert.equal(balances.availableMoney, 1005);
+    assert.equal(balances.pendingSplitsAmount, 0);
+  }
+});
+
+test("calculateMonthBalances counts a resolved part once: as the applied expense, never as pending", () => {
+  const expense = { type: MovementType.EXPENSE, paymentMethod: PaymentMethod.NON_CASH, amount: amount(40), sourceSubcategoryId: "food", targetSubcategoryId: null, sourcePocketId: null, targetPocketId: null };
+  const balances = calculateMonthBalances({ incomes: [{ amount: amount(1000) }], categories: [{ subcategories: [{ id: "food", plannedAmount: amount(300) }] }], movements: [expense], pendingCardPurchaseSplits: [] });
+
+  assert.equal(balances.availableMoney, 960);
+  assert.equal(balances.subcategoryBalances.get("food"), 260);
+});

@@ -4,10 +4,36 @@ import type { MonthlyCycleMoney } from "./money.js";
 
 /** The deferred part of a split card purchase, as stored. */
 export type CardPurchaseSplitRecord = {
+  id: string;
   nextMonthAmount: MonthlyCycleMoney;
   nextTemplateSubcategoryId: string | null;
   nextTemplateSubcategory?: { id: string; name: string } | null;
   status: CardPurchaseSplitStatusValue;
+};
+
+/** A PENDING part of a split card purchase of the previous calendar month, waiting to be resolved in the month that carries it. */
+export type PendingCardPurchaseSplitRecord = {
+  id: string;
+  movementId: string;
+  nextMonthAmount: MonthlyCycleMoney;
+  nextTemplateSubcategoryId: string | null;
+  movement: { description: string | null; amount: MonthlyCycleMoney; occurredAt: Date; creditCardId: string | null; creditCard?: { name: string } | null };
+};
+
+export const pendingCardPurchaseSplitInclude = {
+  movement: { select: { description: true, amount: true, occurredAt: true, creditCardId: true, creditCard: { select: { name: true } } } },
+};
+
+export const lockedCardPurchaseSplitInclude = {
+  movement: { select: { id: true, description: true, amount: true, occurredAt: true, monthId: true, creditCardId: true, month: { select: { year: true, month: true } } } },
+};
+
+export type LockedCardPurchaseSplitRecord = {
+  id: string;
+  status: CardPurchaseSplitStatusValue;
+  nextMonthAmount: MonthlyCycleMoney;
+  nextTemplateSubcategoryId: string | null;
+  movement: { id: string; description: string | null; amount: MonthlyCycleMoney; occurredAt: Date; monthId: string | null; creditCardId: string | null; month: { year: number; month: number } | null };
 };
 
 export const cardPurchaseSplitInclude = { cardPurchaseSplit: { include: { nextTemplateSubcategory: { select: { id: true, name: true } } } } };
@@ -62,6 +88,8 @@ export type MonthRecord = {
   closureCarryAmount?: MonthlyCycleMoney | null;
   closureExcludedAmount?: MonthlyCycleMoney | null;
   closureShortfallAmount?: MonthlyCycleMoney | null;
+  /** Only loaded for an ACTIVE month: parts of last month's split purchases still pending (S6). */
+  pendingCardPurchaseSplits?: PendingCardPurchaseSplitRecord[];
   incomes?: Array<{
     id: string;
     monthId: string;
@@ -107,6 +135,19 @@ export type MonthRecord = {
 export type MonthlyIncomeRecord = NonNullable<MonthRecord["incomes"]>[number];
 
 export type MonthlyCycleDb = {
+  cardPurchaseSplit: {
+    count(args: { where: { resolutionMovementId: string } }): Promise<number>;
+    findUnique(args: { where: { id: string }; include: typeof lockedCardPurchaseSplitInclude }): Promise<LockedCardPurchaseSplitRecord | null>;
+    updateMany(args: {
+      where: { id: string; status: "PENDING" };
+      data: { status: "APPLIED" | "POCKET" | "EXTERNAL"; resolutionMovementId: string | null; resolvedAt: Date };
+    }): Promise<{ count: number }>;
+    findMany(args: {
+      where: { status: "PENDING"; movement: { month: { year: number; month: number } } };
+      include: typeof pendingCardPurchaseSplitInclude;
+      orderBy: Array<{ createdAt: "asc" } | { id: "asc" }>;
+    }): Promise<PendingCardPurchaseSplitRecord[]>;
+  };
   $transaction<T>(callback: (tx: MonthlyCycleDb) => Promise<T>): Promise<T>;
   $queryRaw<T>(query: unknown): Promise<T>;
   $queryRawUnsafe<T>(query: string): Promise<T>;

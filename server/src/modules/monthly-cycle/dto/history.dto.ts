@@ -2,6 +2,8 @@ import type { MovementType, PaymentMethod } from "../application/monthly-cycle-t
 
 /** Deferred part of a split card purchase: "$currentMonthAmount este mes · $nextMonthAmount en el mes siguiente". */
 export type ExpenseSplitView = {
+  /** Id of the split, to resolve it from a statement item payment before the next month is open (S8). */
+  id: string;
   currentMonthAmount: number;
   nextMonthAmount: number;
   /** Template subcategory chosen for the next month; null if the template no longer has it. */

@@ -53,7 +53,9 @@ const month = {
 const createMovementPorts = (period = { year: 2026, month: 5 }, templateSubcategoryIds: string[] = ["tpl-next"]) => {
   const calls: unknown[] = [], created: unknown[] = [], updated: { occurredAt: Date }[] = [];
   let storedExpense: { id: string; type: MovementType; monthId: string; occurredAt: Date; amount?: Prisma.Decimal; creditCardId?: string | null; cardPurchaseSplit?: { nextMonthAmount: Prisma.Decimal; nextTemplateSubcategoryId: string | null; status: "PENDING" | "APPLIED" | "POCKET" | "EXTERNAL" } | null } = { id: "expense-1", type: MovementType.EXPENSE, monthId: month.id, occurredAt: new Date("2026-05-10T00:00:00.000Z"), amount: amount(75), creditCardId: null };
-  let links = { paidInCardStatement: false, fundedCardInstallments: false };
+  let links: { paidInCardStatement: boolean; fundedCardInstallments: boolean; resolvesCardPurchaseSplit?: boolean } = { paidInCardStatement: false, fundedCardInstallments: false };
+  let statementHasPayments = false;
+  const statementChecks: unknown[] = [];
   let lockCalls = 0;
   const txPorts = {
     months: {
@@ -77,6 +79,10 @@ const createMovementPorts = (period = { year: 2026, month: 5 }, templateSubcateg
       },
       async findPaymentLinks() {
         return links;
+      },
+      async cardStatementHasPayments(input: unknown) {
+        statementChecks.push(input);
+        return statementHasPayments;
       },
       async create(args: { type: MovementType; amount: Prisma.Decimal; targetPocketId?: string | null; creditCardId?: string | null }) {
         created.push(args); calls.push(["tx.movements.create", args.type, args.amount.toString(), args.targetPocketId ?? null, args.creditCardId ?? null]);
@@ -126,7 +132,7 @@ const createMovementPorts = (period = { year: 2026, month: 5 }, templateSubcateg
     },
   } as unknown as MonthlyCyclePorts;
 
-  return { calls, created, updated, ports, setLinks: (value: typeof links) => { links = value; }, setStoredExpense: (expense: typeof storedExpense) => { storedExpense = expense; }, getLockCalls: () => lockCalls };
+  return { calls, created, updated, statementChecks, setStatementHasPayments: (value: boolean) => { statementHasPayments = value; }, ports, setLinks: (value: typeof links) => { links = value; }, setStoredExpense: (expense: typeof storedExpense) => { storedExpense = expense; }, getLockCalls: () => lockCalls };
 };
 
 test("movement mutations lock the owning month before evaluating mutable state", async () => {
@@ -726,3 +732,116 @@ test("updateExpense keeps a pending split only while the edited purchase can sti
   }
 });
 
+
+const resolvedStored = (status: "APPLIED" | "POCKET" | "EXTERNAL") => ({
+  id: "expense-1", type: MovementType.EXPENSE, monthId: "month-1", occurredAt: new Date("2026-05-10T00:00:00.000Z"), amount: amount(100), creditCardId: "card-1", sourceSubcategoryId: "sub-market",
+  cardPurchaseSplit: { nextMonthAmount: amount(40), nextTemplateSubcategoryId: "tpl-next", status },
+});
+const LOCKED_EDIT = "La parte del mes siguiente ya se resolvió; no se puede cambiar el monto, la fecha ni la tarjeta.";
+const LOCKED_DELETE = "La parte del mes siguiente ya se resolvió; no se puede borrar la compra.";
+
+test("updateExpense refuses amount, date and card changes once the split is resolved, whatever the resolution (S7)", async () => {
+  for (const status of ["APPLIED", "POCKET", "EXTERNAL"] as const) {
+    for (const change of [{ amount: 120 }, { occurredAt: "2026-05-11" }, { creditCardId: "card-2" }, { creditCardId: null, paymentMethod: PaymentMethod.NON_CASH }]) {
+      const fixture = createMovementPorts();
+      fixture.setStoredExpense(resolvedStored(status) as never);
+      await rejectsSplit(() => createMovementUseCases(fixture.ports).updateExpense({ ...splitCardExpense, expenseId: "expense-1", ...change } as never), 409, LOCKED_EDIT);
+      assert.deepEqual(fixture.updated, []);
+    }
+  }
+});
+
+test("updateExpense still edits description and subcategory of a resolved split purchase and leaves the split untouched (S7)", async () => {
+  const fixture = createMovementPorts();
+  fixture.setStoredExpense(resolvedStored("APPLIED") as never);
+
+  await createMovementUseCases(fixture.ports).updateExpense({ ...splitCardExpense, expenseId: "expense-1", description: "TV nueva", sourceSubcategoryId: "sub-market" } as never);
+
+  assert.equal(fixture.updated.length, 1);
+  assert.equal("cardPurchaseSplit" in (fixture.updated[0] as object), false);
+});
+
+test("deleteExpense refuses a purchase whose split was resolved but deletes one that is still pending (S7)", async () => {
+  for (const status of ["APPLIED", "POCKET", "EXTERNAL"] as const) {
+    const fixture = createMovementPorts();
+    fixture.setStoredExpense(resolvedStored(status) as never);
+    await rejectsSplit(() => createMovementUseCases(fixture.ports).deleteExpense("month-1", "expense-1"), 409, LOCKED_DELETE);
+    assert.equal(fixture.calls.some((call) => (call as string[])[0] === "tx.movements.delete"), false);
+  }
+
+  const pending = createMovementPorts();
+  pending.setStoredExpense({ ...resolvedStored("APPLIED"), cardPurchaseSplit: { ...resolvedStored("APPLIED").cardPurchaseSplit, status: "PENDING" } } as never);
+  await createMovementUseCases(pending.ports).deleteExpense("month-1", "expense-1");
+  assert.equal(pending.calls.some((call) => (call as string[])[0] === "tx.movements.delete"), true);
+});
+
+test("the expense that resolved a split cannot be deleted or have amount, date or card changed (S7)", async () => {
+  const resolution = { id: "expense-1", type: MovementType.EXPENSE, monthId: "month-1", occurredAt: new Date("2026-05-10T00:00:00.000Z"), amount: amount(40), creditCardId: null, sourceSubcategoryId: "sub-market" };
+  const message = "Este movimiento resolvió la parte del mes siguiente de una compra con tarjeta; no se puede borrar ni cambiar el monto, la fecha o la tarjeta.";
+  const base = { monthId: "month-1", expenseId: "expense-1", sourceSubcategoryId: "sub-market", amount: 40, occurredAt: "2026-05-10", paymentMethod: PaymentMethod.NON_CASH };
+
+  for (const change of [{ amount: 41 }, { occurredAt: "2026-05-11" }, { creditCardId: "card-1" }]) {
+    const fixture = createMovementPorts();
+    fixture.setStoredExpense(resolution as never);
+    fixture.setLinks({ paidInCardStatement: false, fundedCardInstallments: false, resolvesCardPurchaseSplit: true });
+    await rejectsSplit(() => createMovementUseCases(fixture.ports).updateExpense({ ...base, ...change } as never), 409, message);
+    assert.deepEqual(fixture.updated, []);
+  }
+  const fixture = createMovementPorts();
+  fixture.setStoredExpense(resolution as never);
+  fixture.setLinks({ paidInCardStatement: false, fundedCardInstallments: false, resolvesCardPurchaseSplit: true });
+  await rejectsSplit(() => createMovementUseCases(fixture.ports).deleteExpense("month-1", "expense-1"), 409, message);
+
+  await createMovementUseCases(fixture.ports).updateExpense({ ...base, description: "Renamed", sourceSubcategoryId: "sub-market" } as never);
+  assert.equal(fixture.updated.length, 1);
+});
+
+test("a split can no longer be created, changed or removed once the statement of the purchase has payments (T1 gap)", async () => {
+  const pending = { ...resolvedStored("APPLIED"), cardPurchaseSplit: { ...resolvedStored("APPLIED").cardPurchaseSplit, status: "PENDING" as const } };
+  const message = "El extracto de esta compra ya tiene pagos; no se puede cambiar el reparto entre meses.";
+
+  const record = createMovementPorts();
+  record.setStatementHasPayments(true);
+  await rejectsSplit(() => createMovementUseCases(record.ports).recordExpense({ ...splitCardExpense, split: validSplit }), 409, message);
+  assert.equal(record.created.length, 0);
+  assert.deepEqual(record.statementChecks, [{ creditCardId: "card-1", occurredAt: new Date("2026-05-10T00:00:00.000Z") }]);
+
+  for (const change of [{ split: { nextMonthAmount: 30, nextSubcategoryId: "tpl-next" } }, { split: null }]) {
+    const fixture = createMovementPorts();
+    fixture.setStoredExpense(pending as never);
+    fixture.setStatementHasPayments(true);
+    await rejectsSplit(() => createMovementUseCases(fixture.ports).updateExpense({ ...splitCardExpense, expenseId: "expense-1", ...change } as never), 409, message);
+    assert.deepEqual(fixture.updated, []);
+  }
+
+  const unrelated = createMovementPorts();
+  unrelated.setStoredExpense(pending as never);
+  unrelated.setStatementHasPayments(true);
+  await createMovementUseCases(unrelated.ports).updateExpense({ ...splitCardExpense, expenseId: "expense-1", description: "Renamed" } as never);
+  assert.equal(unrelated.updated.length, 1);
+  assert.deepEqual(unrelated.statementChecks, []);
+
+  const noSplit = createMovementPorts();
+  noSplit.setStatementHasPayments(true);
+  await createMovementUseCases(noSplit.ports).recordExpense(splitCardExpense);
+  assert.deepEqual(noSplit.statementChecks, []);
+});
+
+test("editing a purchase that carries a split to another date or card checks the statement payments of the NEW statement too (S6/S7)", async () => {
+  const pending = { ...resolvedStored("APPLIED"), cardPurchaseSplit: { ...resolvedStored("APPLIED").cardPurchaseSplit, status: "PENDING" as const } };
+  const message = "El extracto de esta compra ya tiene pagos; no se puede cambiar el reparto entre meses.";
+
+  for (const change of [{ occurredAt: "2026-05-02" }, { creditCardId: "card-2" }]) {
+    const fixture = createMovementPorts();
+    fixture.setStoredExpense(pending as never);
+    fixture.setStatementHasPayments(true);
+    await rejectsSplit(() => createMovementUseCases(fixture.ports).updateExpense({ ...splitCardExpense, expenseId: "expense-1", ...change } as never), 409, message);
+    assert.deepEqual(fixture.updated, []);
+  }
+
+  // A new split moved to another statement is checked as well; a purchase without a split is not.
+  const plain = createMovementPorts();
+  plain.setStatementHasPayments(true);
+  await createMovementUseCases(plain.ports).updateExpense({ ...splitCardExpense, expenseId: "expense-1", creditCardId: "card-2" } as never);
+  assert.equal(plain.updated.length, 1);
+});

@@ -1,5 +1,6 @@
 import { MovementType, PaymentMethod } from "../application/monthly-cycle-types.js";
 import type { MonthlyLedgerEntryView, MonthlyLedgerView } from "../dto/index.js";
+import { calculateMonthBalances } from "../balance-calculator.js";
 import { currentMonthExpenseAmount } from "../shared/card-purchase-split.js";
 import { decimalToNumber } from "../shared/money.js";
 import type { MonthRecord } from "../shared/service-types.js";
@@ -58,5 +59,6 @@ export const mapMonthlyLedger = (month: MonthRecord, includeSystemEvents: boolea
     ...(month.incomes ?? []).map((income): [string, number] => [income.id, income.createdAt.getTime()]),
     ...month.movements.map((movement): [string, number] => [movement.id ?? "", movement.createdAt?.getTime() ?? 0]),
   ]);
-  return { monthId: month.id, status: month.status, entries: [...openingEntries, ...incomeEntries, ...movementEntries].filter((entry) => includeSystemEvents || !entry.metadata.isSystemEvent).sort((left, right) => right.occurredAt.localeCompare(left.occurredAt) || (registrationTimes.get(right.entryKey) ?? 0) - (registrationTimes.get(left.entryKey) ?? 0) || ranks[left.eventType] - ranks[right.eventType] || left.entryKey.localeCompare(right.entryKey)) };
+  const { pendingSplitsAmount } = calculateMonthBalances(month);
+  return { monthId: month.id, status: month.status, ...(pendingSplitsAmount > 0 ? { pendingSplitsAmount } : {}), entries: [...openingEntries, ...incomeEntries, ...movementEntries].filter((entry) => includeSystemEvents || !entry.metadata.isSystemEvent).sort((left, right) => right.occurredAt.localeCompare(left.occurredAt) || (registrationTimes.get(right.entryKey) ?? 0) - (registrationTimes.get(left.entryKey) ?? 0) || ranks[left.eventType] - ranks[right.eventType] || left.entryKey.localeCompare(right.entryKey)) };
 };

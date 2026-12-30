@@ -56,16 +56,35 @@ export type MovementPaymentLinks = {
   paidInCardStatement: boolean;
   /** The movement funded the payment of credit-card installments. */
   fundedCardInstallments: boolean;
+  /** The expense resolved the pending part of a split card purchase (applied in the month). */
+  resolvesCardPurchaseSplit: boolean;
 };
 
 /** Deferred part of a split card purchase to store with its purchase movement (always created PENDING). */
 export type CardPurchaseSplitData = { nextMonthAmount: MonthlyCycleMoney; nextTemplateSubcategoryId: string };
 
+export type CardPurchaseSplitStatus = "PENDING" | "APPLIED" | "POCKET" | "EXTERNAL";
+
+/** A split row locked for resolution, with the purchase and the month it came from. */
+export type LockedCardPurchaseSplit = {
+  id: string;
+  status: CardPurchaseSplitStatus;
+  nextMonthAmount: MonthlyCycleMoney;
+  nextTemplateSubcategoryId: string | null;
+  movement: { id: string; description: string | null; amount: MonthlyCycleMoney; occurredAt: Date; monthId: string | null; creditCardId: string | null; month: { year: number; month: number } | null };
+};
+
 export interface MovementRepositoryPort {
+  /** Locks the split row (FOR UPDATE) and reads it; null when it does not exist. */
+  lockCardPurchaseSplit(splitId: string): Promise<LockedCardPurchaseSplit | null>;
+  /** Marks a PENDING split resolved; a split that is no longer PENDING is a 409 and nothing changes. */
+  resolveCardPurchaseSplit(input: { splitId: string; status: Exclude<CardPurchaseSplitStatus, "PENDING">; resolutionMovementId: string | null; resolvedAt: Date }): Promise<void>;
   /** True when the template subcategory exists and is active; the next month's subcategory is chosen from the template. */
   activeTemplateSubcategoryExists(templateSubcategoryId: string): Promise<boolean>;
   findById(movementId: string): Promise<MovementRecord | null>;
   findPaymentLinks(movementId: string): Promise<MovementPaymentLinks>;
+  /** True when the credit-card statement whose period contains `occurredAt` has any payment stored. */
+  cardStatementHasPayments(input: { creditCardId: string; occurredAt: Date }): Promise<boolean>;
   create(args: {
     /** Lets a caller that needs to reference the movement in the same transaction choose its id. */
     id?: string;

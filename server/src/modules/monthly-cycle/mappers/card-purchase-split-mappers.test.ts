@@ -12,7 +12,7 @@ const amount = (value: number) => new Prisma.Decimal(value.toFixed(2));
 const purchase = {
   id: "expense-1", type: MovementType.EXPENSE, amount: amount(100), occurredAt: new Date("2026-05-10T00:00:00.000Z"), description: "TV",
   paymentMethod: PaymentMethod.NON_CASH, sourceSubcategoryId: "sub-food", targetSubcategoryId: null, sourcePocketId: null, targetPocketId: null, creditCardId: "card-1",
-  cardPurchaseSplit: { nextMonthAmount: amount(40), nextTemplateSubcategoryId: "tpl-next", nextTemplateSubcategory: { id: "tpl-next", name: "Hogar" }, status: "PENDING" as const },
+  cardPurchaseSplit: { id: "split-hist-1", nextMonthAmount: amount(40), nextTemplateSubcategoryId: "tpl-next", nextTemplateSubcategory: { id: "tpl-next", name: "Hogar" }, status: "PENDING" as const },
 };
 
 const month: MonthRecord = {
@@ -29,11 +29,11 @@ test("the month view counts only the current part of a split purchase", () => {
   assert.equal(view.categories[0].subcategories[0].available, 240);
 });
 
-test("the expense history exposes the split: current part, next part, next subcategory and status", () => {
+test("the expense history exposes the split: id, current part, next part, next subcategory and status", () => {
   const [item] = mapExpenseHistory(month, [purchase]).expenses;
 
   assert.equal(item.amount, 100);
-  assert.deepEqual(item.split, { currentMonthAmount: 60, nextMonthAmount: 40, nextSubcategory: { id: "tpl-next", name: "Hogar" }, status: "PENDING" });
+  assert.deepEqual(item.split, { id: "split-hist-1", currentMonthAmount: 60, nextMonthAmount: 40, nextSubcategory: { id: "tpl-next", name: "Hogar" }, status: "PENDING" });
 });
 
 test("the expense history leaves purchases without a split unchanged", () => {
@@ -62,3 +62,50 @@ test("the ledger effects of a split purchase reconcile with the month Disponible
   assert.equal(entries.reduce((sum, e) => sum + e.balanceEffects.availableMoney, 0), view.availableMoney);
 });
 
+
+const pendingSplit = {
+  id: "split-1", movementId: "expense-prev", nextMonthAmount: amount(40), nextTemplateSubcategoryId: "tpl-food",
+  movement: { description: "TV", amount: amount(100), occurredAt: new Date("2026-04-28T00:00:00.000Z"), creditCardId: "card-1", creditCard: { name: "Visa" } },
+};
+const nextMonth: MonthRecord = {
+  ...month, id: "month-2", month: 6, movements: [],
+  categories: [{ id: "cat", name: "Living", sortOrder: 0, templateCategoryId: null, subcategories: [{ id: "sub-food", name: "Food", plannedAmount: amount(300), defaultPocketId: null, templateSubcategoryId: "tpl-food", sortOrder: 0 }] }],
+};
+
+test("the month view lists pending parts of last month's purchases with the mapped subcategory and deducts them from Disponible", () => {
+  const view = mapMonth({ ...nextMonth, pendingCardPurchaseSplits: [pendingSplit] });
+
+  assert.equal(view.availableMoney, 960);
+  assert.equal(view.pendingSplitsAmount, 40);
+  assert.deepEqual(view.pendingSplits, [{
+    id: "split-1", movementId: "expense-prev", description: "TV", purchaseAmount: 100, amount: 40, purchaseDate: "2026-04-28",
+    creditCardId: "card-1", creditCardName: "Visa", subcategory: { id: "sub-food", name: "Food" },
+  }]);
+  assert.equal(view.categories[0].subcategories[0].available, 300);
+});
+
+test("a pending part without a matching month subcategory (template deleted or not mapped) shows a null subcategory", () => {
+  for (const nextTemplateSubcategoryId of [null, "tpl-other"]) {
+    const view = mapMonth({ ...nextMonth, pendingCardPurchaseSplits: [{ ...pendingSplit, nextTemplateSubcategoryId }] });
+    assert.equal(view.pendingSplits?.[0].subcategory, null);
+    assert.equal(view.pendingSplitsAmount, 40);
+  }
+});
+
+test("a month without pending parts has the same view as before: no new fields and the same Disponible", () => {
+  for (const pendingCardPurchaseSplits of [undefined, []]) {
+    const view = mapMonth({ ...nextMonth, pendingCardPurchaseSplits });
+    assert.equal("pendingSplits" in view, false);
+    assert.equal("pendingSplitsAmount" in view, false);
+    assert.equal(view.availableMoney, 1000);
+  }
+});
+
+test("the ledger reports the pending amount so its effects reconcile with the Disponible shown", () => {
+  const withPending = { ...nextMonth, pendingCardPurchaseSplits: [pendingSplit] };
+  const ledger = mapMonthlyLedger(withPending, true);
+
+  assert.equal(ledger.pendingSplitsAmount, 40);
+  assert.equal(ledger.entries.reduce((sum, entry) => sum + entry.balanceEffects.availableMoney, 0) - (ledger.pendingSplitsAmount ?? 0), mapMonth(withPending).availableMoney);
+  assert.equal("pendingSplitsAmount" in mapMonthlyLedger(nextMonth, true), false);
+});
