@@ -130,3 +130,21 @@ test("a real split resolved from the next month shows no funding in the history"
 
   assert.equal("funding" in item.split!, false);
 });
+
+test("the expense history and the ledger expose the card name of card expenses, also for inactive cards", () => {
+  const card = { ...purchase, creditCard: { name: "Visa Bancolombia" } };
+  const [item] = mapExpenseHistory(month, [card]).expenses;
+  const entry = mapMonthlyLedger({ ...month, movements: [card] }, true).entries.find((e) => e.entryKey === "expense-1")!;
+
+  assert.equal(item.creditCardName, "Visa Bancolombia");
+  assert.equal(entry.metadata.creditCardName, "Visa Bancolombia");
+});
+
+test("expenses without a card get a null card name and keep every other field", () => {
+  const { cardPurchaseSplit: _split, creditCardId: _card, ...plain } = purchase;
+  const [item] = mapExpenseHistory(month, [{ ...plain, paymentMethod: PaymentMethod.CASH }]).expenses;
+  const entry = mapMonthlyLedger({ ...month, movements: [{ ...plain, paymentMethod: PaymentMethod.CASH }] }, true).entries.find((e) => e.entryKey === "expense-1")!;
+
+  assert.deepEqual(item, { id: "expense-1", occurredAt: "2026-05-10", paymentMethod: "CASH", amount: 100, description: "TV", creditCardId: null, creditCardName: null, category: { id: "cat", name: "Living" }, subcategory: { id: "sub-food", name: "Food" } });
+  assert.deepEqual(entry.metadata, { description: "TV", paymentMethod: "CASH", isSystemEvent: false, creditCardName: null });
+});

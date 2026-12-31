@@ -416,6 +416,8 @@ export type ExpenseHistoryItem = {
   amount: number;
   description: string | null;
   creditCardId: string | null;
+  /** Name of the card (also if inactive) for card expenses; null otherwise. */
+  creditCardName?: string | null;
   category: {
     id: string;
     name: string;

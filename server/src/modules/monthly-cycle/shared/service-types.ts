@@ -40,6 +40,7 @@ export type LockedCardPurchaseSplitRecord = {
 };
 
 export const cardPurchaseSplitInclude = {
+  creditCard: { select: { name: true } },
   cardPurchaseSplit: {
     include: {
       nextTemplateSubcategory: { select: { id: true, name: true } },
@@ -147,6 +148,7 @@ export type MonthRecord = {
     sourcePocketId: string | null;
     targetPocketId: string | null;
     creditCardId?: string | null;
+    creditCard?: { name: string } | null;
     cardPurchaseSplit?: CardPurchaseSplitRecord | null;
   }>;
 };

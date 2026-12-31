@@ -3,7 +3,7 @@ import type { BusinessDate } from "../../../../types";
 type SourceEntity = { kind: "MONTH" | "SUBCATEGORY" | "POCKET" | "CASH" | "EXTERNAL"; id: string | null };
 type DestinationEntity = { kind: "MONTH" | "SUBCATEGORY" | "POCKET" | "CASH" | "EXPENSE"; id: string | null };
 type Effects = { availableMoney: number; cashBalance: number; subcategoryAvailable: number; pocketBalance: number };
-export type MonthlyLedgerEntry = { entryKey: string; occurredAt: BusinessDate; eventType: string; direction: "INFLOW" | "OUTFLOW" | "TRANSFER"; source: SourceEntity; destination: DestinationEntity; amount: number; balanceEffects: Effects; metadata: { description: string | null; paymentMethod: "CASH" | "NON_CASH" | null; isSystemEvent: boolean } };
+export type MonthlyLedgerEntry = { entryKey: string; occurredAt: BusinessDate; eventType: string; direction: "INFLOW" | "OUTFLOW" | "TRANSFER"; source: SourceEntity; destination: DestinationEntity; amount: number; balanceEffects: Effects; metadata: { description: string | null; paymentMethod: "CASH" | "NON_CASH" | null; isSystemEvent: boolean; creditCardName?: string | null } };
 export type MonthlyLedger = { monthId: string; status: "ACTIVE" | "CLOSED"; entries: MonthlyLedgerEntry[] };
 export type LedgerViewEntry = MonthlyLedgerEntry & { typeLabel: string; isReadOnly: boolean };
 export type LedgerDay = { key: string; items: ({ kind: "entry"; entry: LedgerViewEntry } | { kind: "system-run"; entries: LedgerViewEntry[] })[] };

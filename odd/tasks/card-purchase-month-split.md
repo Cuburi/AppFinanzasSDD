@@ -47,7 +47,7 @@ Status: specification complete (S1–S10); implementation next.
 - [x] T3 — S1, S3, S5, S6, S8, S10 — worker — UI: "Repartir entre meses" in the card expense form, commitment in the current month, pending banner and resolve flow in the next month, blocked closure/payment messages. Commit: —
 - [x] T4 — S11, S12, S9, S4 — worker — funding source Bolsillo/Externo on single-installment card purchases: server (record, delete with withdrawal, locks, history view, docs) and client (source choice in the card expense form, history label). Commit: —
 - [x] T5 — S3 — worker — optional next-month subcategory (server split + apply, client form + banner). Commit: —
-- [ ] T6 — S14 — worker — card name in expense history and ledger rows (server sends it, client shows it). Commit: —
+- [x] T6 — S14 — worker — card name in expense history and ledger rows (server sends it, client shows it). Commit: —
 
 ## Log
 
@@ -74,3 +74,5 @@ Status: specification complete (S1–S10); implementation next.
 - L19 — User testing "Repartir": "Ahm con la prueba de crear un gasto en repartir , me exige la subcategoria para el proximo mes y no creo que se deba porque puede ser un gasto sin categoria del proximo mes". S3 rewritten: the next-month subcategory is optional; applying without one records an uncategorized expense. T5 opened.
 - L20 — T5 (worker): next-month subcategory optional on split (omitted/null = uncategorized); apply resolves explicit subcategory → explicit null → mapped month subcategory → uncategorized (removed the 400 that required one); funding service accepts a null subcategory for CURRENT_MONTH; client "Sin categoría" default in the form and the banner, history "(Sin categoría)". RED: server 6, client 5. Parent checks: server tsc 0, unit 480/480; client tsc 0, vitest 426/426; worker postgres split 2/2 and resolution 2/2 in disposable schemas, none left.
 - L21 — User suggestion while testing with two cards (S14). Confirmed in code: expenses store `creditCardId` and the history can filter by card, but rows do not show the card name. Decision: show it, in this branch. T6 opened.
+- L22 — T6 (worker): `creditCardName` on expense history items and ledger metadata (loaded in the existing include, inactive cards too); ledger rows show "💳 <tarjeta>" in the summary line. RED: server mapper 2, client ledger 1. Checks: server tsc 0, unit 477/477, postgres split 2/2 in a disposable schema; client tsc 0, vitest 427/427, build 0.
+

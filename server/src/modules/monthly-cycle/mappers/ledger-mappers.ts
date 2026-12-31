@@ -19,7 +19,7 @@ const currentPart = (movement: Movement) => currentMonthExpenseAmount(movement);
 
 const mapMovement = (movement: Movement): Entry | null => {
   const amount = decimalToNumber(movement.amount);
-  const base = { entryKey: movement.id ?? "", occurredAt: businessDateFromPrisma(movement.occurredAt ?? new Date(0)), amount, metadata: { description: movement.description ?? null, paymentMethod: movement.paymentMethod ?? null, isSystemEvent: systemTypes.has(movement.type) } };
+  const base = { entryKey: movement.id ?? "", occurredAt: businessDateFromPrisma(movement.occurredAt ?? new Date(0)), amount, metadata: { description: movement.description ?? null, paymentMethod: movement.paymentMethod ?? null, isSystemEvent: systemTypes.has(movement.type), creditCardName: movement.creditCard?.name ?? null } };
   switch (movement.type) {
     case MovementType.EXPENSE:
       return movement.paymentMethod === PaymentMethod.CASH
@@ -45,13 +45,13 @@ const mapMovement = (movement: Movement): Entry | null => {
 };
 
 export const mapMonthlyLedger = (month: MonthRecord, includeSystemEvents: boolean): MonthlyLedgerView => {
-  const incomeEntries: Entry[] = (month.incomes ?? []).map((income) => ({ entryKey: income.id, occurredAt: businessDateFromPrisma(income.receivedAt), eventType: "MONTHLY_INCOME", direction: "INFLOW", source: entity("EXTERNAL", null), destination: entity("MONTH", month.id), amount: decimalToNumber(income.amount), balanceEffects: effects(decimalToNumber(income.amount), 0, 0, 0), metadata: { description: income.notes, paymentMethod: null, isSystemEvent: false } }));
+  const incomeEntries: Entry[] = (month.incomes ?? []).map((income) => ({ entryKey: income.id, occurredAt: businessDateFromPrisma(income.receivedAt), eventType: "MONTHLY_INCOME", direction: "INFLOW", source: entity("EXTERNAL", null), destination: entity("MONTH", month.id), amount: decimalToNumber(income.amount), balanceEffects: effects(decimalToNumber(income.amount), 0, 0, 0), metadata: { description: income.notes, paymentMethod: null, isSystemEvent: false, creditCardName: null } }));
   const openingBalance = month.openingBalance ? decimalToNumber(month.openingBalance) : 0;
   const openingEntries: Entry[] = openingBalance > 0 ? [{
     entryKey: `opening:${month.id}`, occurredAt: todayInBogota(month.openedAt), eventType: "OPENING_BALANCE", direction: "TRANSFER",
     source: entity("MONTH", month.openingSourceMonthId ?? null), destination: entity("MONTH", month.id), amount: openingBalance,
     balanceEffects: effects(openingBalance, 0, 0, 0),
-    metadata: { description: "Saldo inicial del cierre anterior", paymentMethod: null, isSystemEvent: true },
+    metadata: { description: "Saldo inicial del cierre anterior", paymentMethod: null, isSystemEvent: true, creditCardName: null },
   }] : [];
   const movementEntries = month.movements.map(mapMovement).filter((entry): entry is Entry => entry !== null);
   const registrationTimes = new Map<string, number>([

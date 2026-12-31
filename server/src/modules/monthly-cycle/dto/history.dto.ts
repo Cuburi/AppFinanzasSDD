@@ -23,6 +23,8 @@ export type ExpenseHistoryItemView = {
   amount: number;
   description: string | null;
   creditCardId: string | null;
+  /** Name of the card (also if inactive) for card expenses; null otherwise (S14). */
+  creditCardName: string | null;
   category: { id: string; name: string } | null;
   subcategory: { id: string; name: string } | null;
   /** Present only on card purchases split between this month and the next. */
