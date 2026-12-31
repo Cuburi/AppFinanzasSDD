@@ -38,6 +38,7 @@ const statementSummary: CreditCardStatementSummaryListView = {
         remainingAmount: 125.5,
         status: "PENDING",
         payments: [],
+        pendingSplits: [],
       },
       inProgressCycle: { periodStart: "2026-07-16", periodEnd: "2026-08-15", cutoffDate: "2026-08-15", amount: 75, purchasesAmount: 75, installments: [], installmentsAmount: 0, installmentsPaidAmount: 0 },
       debt: { totalDebt: 200.5, remainingInstallments: 0, paidInFull: false },
@@ -63,6 +64,7 @@ const storedStatement: CreditCardStoredStatementView = {
   remainingAmount: 360_000,
   status: "PARTIAL",
   payments: [{ id: "pay-1", amount: 40_000, paidAt: "2026-07-20", notes: "Abono" }],
+  pendingSplits: [],
 };
 
 const purchaseView: InstallmentPurchaseView = {
@@ -999,4 +1001,97 @@ test("unexpected failures of item payments, pay-offs and installment purchases a
     ["[credit-cards] POST /credit-cards/installment-purchases/:id/payoff failed", boom],
     ["[credit-cards] POST /credit-cards/:id/installment-purchases failed", boom],
   ]);
+});
+
+test("item payments parse the pending split parts to resolve from a pocket or as external (S8) and omit them when absent", async () => {
+  const calls: unknown[] = [];
+  const server = createTestServer(baseService({ async registerStatementItemPayment(_ownerId, _statementId, input) { calls.push(input); return storedStatement; } }));
+
+  try {
+    const response = await request(server, itemPaymentPath, {
+      method: "POST",
+      body: JSON.stringify({ paidAt: "2026-12-20", purchaseMovementIds: ["m-1"], pendingSplits: [{ splitId: "sp-1", source: { type: "POCKET", pocketId: "pocket-1", ignored: 1 } }, { splitId: "sp-2", source: { type: "EXTERNAL" } }] }),
+    });
+    assert.equal(response.status, 201);
+    assert.deepEqual(calls[0], { paidAt: "2026-12-20", purchaseMovementIds: ["m-1"], installments: [], pendingSplits: [{ splitId: "sp-1", source: { type: "POCKET", pocketId: "pocket-1" } }, { splitId: "sp-2", source: { type: "EXTERNAL" } }] });
+
+    await request(server, itemPaymentPath, { method: "POST", body: JSON.stringify({ paidAt: "2026-12-20", purchaseMovementIds: ["m-1"], pendingSplits: [] }) });
+    await request(server, itemPaymentPath, { method: "POST", body: JSON.stringify({ paidAt: "2026-12-20", purchaseMovementIds: ["m-1"] }) });
+    assert.equal("pendingSplits" in (calls[1] as object), false);
+    assert.equal("pendingSplits" in (calls[2] as object), false);
+  } finally {
+    server.close();
+  }
+});
+
+test("invalid pending split parts are rejected with 400 before reaching the service", async () => {
+  let called = false;
+  const server = createTestServer(baseService({ async registerStatementItemPayment() { called = true; return storedStatement; } }));
+  const body = (pendingSplits: unknown) => ({ paidAt: "2026-12-20", purchaseMovementIds: ["m-1"], pendingSplits });
+  const cases: Array<[unknown, string]> = [
+    [body("sp-1"), "Las partes pendientes a resolver deben ser una lista."],
+    [body([{ source: { type: "EXTERNAL" } }]), "Parte pendiente a resolver: valor obligatorio."],
+    [body([{ splitId: "sp-1" }]), "La fuente de la parte pendiente debe ser POCKET o EXTERNAL."],
+    [body([{ splitId: "sp-1", source: { type: "CURRENT_MONTH", subcategoryId: "sub-1" } }]), "La fuente de la parte pendiente debe ser POCKET o EXTERNAL."],
+    [body([{ splitId: "sp-1", source: { type: "POCKET", pocketId: " " } }]), "Bolsillo: valor obligatorio."],
+    [body([{ splitId: "sp-1", source: { type: "EXTERNAL" } }, { splitId: "sp-1", source: { type: "EXTERNAL" } }]), "Hay partes pendientes repetidas en el pago."],
+  ];
+
+  try {
+    for (const [payload, message] of cases) {
+      const response = await request(server, itemPaymentPath, { method: "POST", body: JSON.stringify(payload) });
+      assert.equal(response.status, 400, message);
+      assert.deepEqual(await response.json(), { message });
+    }
+    assert.equal(called, false);
+  } finally {
+    server.close();
+  }
+});
+
+test("the pending-split block answers 409 on item and amount payments and is stored for the Idempotency-Key", async () => {
+  const message = "Esta compra tiene una parte pendiente del mes siguiente: abrí el mes siguiente y resolvela, o cubrila desde un bolsillo o como plata externa al pagar el extracto.";
+  let registrations = 0;
+  const server = createTestServer(
+    baseService({
+      async registerStatementItemPayment() { registrations += 1; throw new CreditCardStatementPaymentError(message); },
+      async registerStatementPayment() { registrations += 1; throw new CreditCardStatementPaymentError(message); },
+    }),
+    { idempotencyStore: createMemoryIdempotencyStore() },
+  );
+  try {
+    for (const [path, body] of [[itemPaymentPath, itemPaymentBody], ["/api/credit-cards/statements/st-1/payments", { amount: 10, paidAt: "2026-12-20" }]] as const) {
+      const init = { method: "POST", headers: { "Idempotency-Key": `block-${path}` }, body: JSON.stringify(body) };
+      const first = await request(server, path, init);
+      const second = await request(server, path, init);
+      assert.equal(first.status, 409);
+      assert.deepEqual(await first.json(), { message });
+      assert.equal(second.status, 409);
+    }
+    assert.equal(registrations, 2);
+  } finally {
+    server.close();
+  }
+});
+
+test("an item payment built from the pending parts listed by the statement history resolves them (S8)", async () => {
+  const calls: unknown[] = [];
+  const withPending: CreditCardStoredStatementView = { ...storedStatement, pendingSplits: [{ splitId: "sp-1", movementId: "m-1", description: "TV", amount: 40_000 }, { splitId: "sp-2", movementId: "m-2", description: null, amount: 15_000 }] };
+  const server = createTestServer(baseService({
+    async listCardStatements() { return { creditCardId: "card-1", statements: [withPending] }; },
+    async registerStatementItemPayment(_ownerId, _statementId, input) { calls.push(input); return { ...withPending, pendingSplits: [] }; },
+  }));
+
+  try {
+    const listed = await (await request(server, "/api/credit-cards/card-1/statements")).json() as { statements: CreditCardStoredStatementView[] };
+    assert.deepEqual(listed.statements[0]!.pendingSplits, withPending.pendingSplits);
+
+    const pendingSplits = listed.statements[0]!.pendingSplits.map((split, index) => ({ splitId: split.splitId, source: index === 0 ? { type: "POCKET", pocketId: "pocket-1" } : { type: "EXTERNAL" } }));
+    const response = await request(server, itemPaymentPath, { method: "POST", body: JSON.stringify({ paidAt: "2026-12-20", purchaseMovementIds: ["m-1", "m-2"], pendingSplits }) });
+    assert.equal(response.status, 201);
+    assert.deepEqual((await response.json() as CreditCardStoredStatementView).pendingSplits, []);
+    assert.deepEqual((calls[0] as { pendingSplits: unknown }).pendingSplits, pendingSplits);
+  } finally {
+    server.close();
+  }
 });

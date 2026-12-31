@@ -4,6 +4,8 @@ import type { DashboardViewModel } from "../model/contracts";
 import { DashboardActivationForm, DashboardOperationalSection } from "./DashboardSections";
 
 export type ActiveMonthDashboardProps = {
+  /** Shown first, above the treasury: things the month needs resolved (e.g. pending card purchase parts). */
+  alertContent?: React.ReactNode;
   children?: React.ReactNode;
   expenseContent?: React.ReactNode;
   financialContent?: React.ReactNode;
@@ -19,7 +21,7 @@ export type ActiveMonthDashboardProps = {
   viewModel: DashboardViewModel;
 };
 
-export function ActiveMonthDashboard({ children, expenseContent, financialContent, input, onInputChange, onOpenMonth, onRefresh, onRetry, onRetryOpenMonth, onRetrySupport, pending = false, primaryAction, viewModel }: ActiveMonthDashboardProps) {
+export function ActiveMonthDashboard({ alertContent, children, expenseContent, financialContent, input, onInputChange, onOpenMonth, onRefresh, onRetry, onRetryOpenMonth, onRetrySupport, pending = false, primaryAction, viewModel }: ActiveMonthDashboardProps) {
   if (viewModel.lifecycle === "loading") return <p role="status">Cargando mes activo...</p>;
 
   if (viewModel.lifecycle === "blocking") {
@@ -45,6 +47,7 @@ export function ActiveMonthDashboard({ children, expenseContent, financialConten
 
   return (
         <DashboardOperationalSection
+          alertContent={alertContent}
           activityContent={children}
           expenseContent={expenseContent}
       financialContent={financialContent}

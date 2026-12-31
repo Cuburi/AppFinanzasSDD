@@ -1,11 +1,13 @@
 import { Prisma, type PrismaClient } from "../../../../lib/prisma-client.js";
 import { runFundingTransaction } from "../../../monthly-cycle/infrastructure/prisma/monthly-cycle-funding-transaction.js";
 import type { PrismaClientLike } from "../../../monthly-cycle/infrastructure/prisma/monthly-cycle-prisma-adapters.js";
+import type { CardPurchaseSplitOperations } from "../../../monthly-cycle/workflows/card-purchase-split-service.js";
 import type { FundingOperations } from "../../../monthly-cycle/workflows/funding-service.js";
 import { DomainError, SemanticError } from "../../../monthly-cycle/shared/service-errors.js";
 import type { InstallmentPaymentTransaction, InstallmentPaymentUnitOfWork } from "../../application/ports/installment-payment.port.js";
 import { InstallmentFundingError, InstallmentPaymentConflictError } from "../../application/use-cases/credit-card-installment-payment-use-cases.js";
 import { includeInstallments, lockPurchase, mapPurchase } from "./credit-card-installment-prisma-repository.js";
+import { listPendingSplitsInPeriod } from "./credit-card-purchase-split-prisma-adapter.js";
 import { listStatementPurchases, lockStatement } from "./credit-card-statement-prisma-repository.js";
 
 import { businessDateFromPrisma, businessDateToPrisma } from "../../../../shared/business-date.js";
@@ -57,7 +59,7 @@ const toPayable = (record: {
   cardName: record.purchase.creditCard.name,
 });
 
-const createTransaction = (tx: TransactionClient, funding: FundingOperations): InstallmentPaymentTransaction => ({
+const createTransaction = (tx: TransactionClient, funding: FundingOperations, splits: CardPurchaseSplitOperations): InstallmentPaymentTransaction => ({
   lockStatement: (ownerId, statementId) => lockStatement(tx, ownerId, statementId),
 
   listStatementPurchases: (creditCardId, periodStart, periodEnd) => listStatementPurchases(tx, creditCardId, periodStart, periodEnd),
@@ -107,6 +109,13 @@ const createTransaction = (tx: TransactionClient, funding: FundingOperations): I
     return { purchase, cardName: card.name };
   },
 
+  listPendingSplits: (creditCardId, periodStart, periodEnd) => listPendingSplitsInPeriod(tx, creditCardId, periodStart, periodEnd),
+
+  async resolveSplit({ splitId, source, paidAt }) {
+    if (source.type === "EXTERNAL") await splits.resolveExternal({ splitId, paidAt });
+    else await splits.resolveFromPocket({ splitId, pocketId: source.pocketId, paidAt });
+  },
+
   async fund(request) {
     return (await funding.fund(request)).movementId;
   },
@@ -150,7 +159,7 @@ const translateFundingError = (error: unknown) => {
 export const createInstallmentPaymentPrismaUnitOfWork = (db: PrismaClient): InstallmentPaymentUnitOfWork => ({
   async run(work) {
     try {
-      return await runFundingTransaction(db as unknown as PrismaClientLike, (tx, funding) => work(createTransaction(tx as unknown as TransactionClient, funding)));
+      return await runFundingTransaction(db as unknown as PrismaClientLike, (tx, funding, splits) => work(createTransaction(tx as unknown as TransactionClient, funding, splits)));
     } catch (error) {
       throw translateFundingError(error);
     }

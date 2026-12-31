@@ -1,6 +1,17 @@
 import { PaymentMethod } from "../application/monthly-cycle-types.js";
 
+import { CARD_PURCHASE_FUNDING_EXCLUSIVE_MESSAGE } from "../shared/card-purchase-split.js";
 import { readIsoDateString, readNonEmptyString, readOptionalString, readPositiveAmount } from "./shared-parsers.js";
+
+/** Part of a single-installment card purchase deferred to the next month, with the template subcategory it will use. */
+export type CardPurchaseSplitInput = {
+  nextMonthAmount: number;
+  /** Template subcategory of the next-month part; `null` = uncategorized (S3, L19). */
+  nextSubcategoryId?: string | null;
+};
+
+/** Where a single-installment card purchase gets its money when it is not the month's (S11); exclusive with `split`. */
+export type CardPurchaseFundingSourceInput = { type: "POCKET"; pocketId: string } | { type: "EXTERNAL" };
 
 export type RecordExpenseInput = {
   monthId: string;
@@ -10,6 +21,10 @@ export type RecordExpenseInput = {
   occurredAt: string;
   paymentMethod: PaymentMethod;
   creditCardId?: string | null;
+  /** Omitted: no split on record; on update it keeps an existing pending split. null on update removes it. */
+  split?: CardPurchaseSplitInput | null;
+  /** Pocket or external funding chosen when registering the purchase; it cannot be sent on update. */
+  fundingSource?: CardPurchaseFundingSourceInput;
 };
 
 export type UpdateExpenseInput = RecordExpenseInput & {
@@ -47,12 +62,41 @@ const readExpenseSubcategoryId = (value: unknown): string | null => {
   return readNonEmptyString(value, "Subcategoría de origen");
 };
 
+const readSplit = (value: unknown): CardPurchaseSplitInput | null => {
+  if (value === null) return null;
+  if (typeof value !== "object" || Array.isArray(value)) {
+    throw new Error("El reparto debe indicar la parte del mes siguiente y su subcategoría.");
+  }
+
+  const raw = value as { nextMonthAmount?: unknown; nextSubcategoryId?: unknown };
+
+  return {
+    nextMonthAmount: readPositiveAmount(raw.nextMonthAmount, "Parte del mes siguiente"),
+    nextSubcategoryId: raw.nextSubcategoryId === undefined || raw.nextSubcategoryId === null ? null : readNonEmptyString(raw.nextSubcategoryId, "Subcategoría del mes siguiente"),
+  };
+};
+
+const FUNDING_SOURCE_MESSAGE = "El origen del dinero debe ser un bolsillo (con su identificador) o externo.";
+
+const readFundingSource = (value: unknown): CardPurchaseFundingSourceInput => {
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error(FUNDING_SOURCE_MESSAGE);
+  const raw = value as { type?: unknown; pocketId?: unknown };
+  if (raw.type === "EXTERNAL") return { type: "EXTERNAL" };
+  if (raw.type !== "POCKET" || typeof raw.pocketId !== "string" || raw.pocketId.trim() === "") throw new Error(FUNDING_SOURCE_MESSAGE);
+
+  return { type: "POCKET", pocketId: raw.pocketId.trim() };
+};
+
 export const parseRecordExpenseInput = (monthId: string, payload: unknown): RecordExpenseInput => {
   if (!payload || typeof payload !== "object") {
     throw new Error("Se requieren los datos del gasto.");
   }
 
-  const rawPayload = payload as { sourceSubcategoryId?: unknown; amount?: unknown; description?: unknown; occurredAt?: unknown; paymentMethod?: unknown; creditCardId?: unknown };
+  const rawPayload = payload as { sourceSubcategoryId?: unknown; amount?: unknown; description?: unknown; occurredAt?: unknown; paymentMethod?: unknown; creditCardId?: unknown; split?: unknown; fundingSource?: unknown };
+
+  if (rawPayload.fundingSource !== undefined && rawPayload.split !== undefined && rawPayload.split !== null) {
+    throw new Error(CARD_PURCHASE_FUNDING_EXCLUSIVE_MESSAGE);
+  }
 
   return {
     monthId: readNonEmptyString(monthId, "Identificador del mes"),
@@ -62,6 +106,8 @@ export const parseRecordExpenseInput = (monthId: string, payload: unknown): Reco
     occurredAt: readIsoDateString(rawPayload.occurredAt, "Fecha del gasto"),
     paymentMethod: readPaymentMethod(rawPayload.paymentMethod),
     ...(rawPayload.creditCardId === undefined ? {} : { creditCardId: readOptionalString(rawPayload.creditCardId) }),
+    ...(rawPayload.split === undefined ? {} : { split: readSplit(rawPayload.split) }),
+    ...(rawPayload.fundingSource === undefined ? {} : { fundingSource: readFundingSource(rawPayload.fundingSource) }),
   };
 };
 

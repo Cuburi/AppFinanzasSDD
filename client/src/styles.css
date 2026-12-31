@@ -2344,3 +2344,44 @@ body {
 @media (prefers-reduced-motion: reduce) {
   .credit-card-drawer, .credit-card-overlay { transition: none; }
 }
+
+/* Card purchase split between two months (pending banner, form fields, ledger label, closure block) */
+.pending-splits-banner { background: var(--color-warning-bg); border: 1px solid var(--color-warning-border); display: grid; gap: var(--space-3); }
+.pending-splits-header { display: grid; gap: var(--space-1); }
+.pending-splits-header h2 { font-size: 1.25rem; margin: 0; }
+.pending-splits-header p { color: var(--color-text-muted); margin: 0; }
+.pending-splits-list { display: grid; gap: var(--space-2); list-style: none; margin: 0; padding: 0; }
+.pending-split-row { align-items: center; background: var(--color-surface); border: 1px solid var(--color-border); border-radius: var(--radius-md); display: grid; gap: var(--space-2) var(--space-3); grid-template-columns: minmax(0, 1fr) auto; padding: var(--space-3); }
+.pending-split-info { display: grid; gap: var(--space-1); min-width: 0; }
+.pending-split-info small { color: var(--color-text-muted); }
+.pending-split-amount { font-variant-numeric: tabular-nums; font-size: 1.1rem; }
+.pending-split-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); grid-column: 1 / -1; }
+.pending-split-resolve { border-top: 1px solid var(--color-border); display: grid; gap: var(--space-2); grid-column: 1 / -1; padding-top: var(--space-2); }
+.pending-split-warning { color: var(--color-warning); margin: 0; }
+.pending-split-error { color: var(--color-danger); margin: 0; }
+.hero-pending-note { color: var(--color-warning); font-weight: 650; margin: 0; }
+.monthly-ledger-card { color: var(--color-text-muted); }
+.monthly-ledger-split { align-items: center; color: var(--color-text-muted); display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.card-split-section { display: grid; gap: var(--space-2); grid-column: 1 / -1; }
+.card-split-toggle { align-items: center; display: flex; gap: var(--space-2); }
+.card-split-fields { background: var(--color-surface-muted); border: 1px solid var(--color-border); border-radius: var(--radius-md); display: grid; gap: var(--space-3); grid-template-columns: repeat(2, minmax(0, 1fr)); padding: var(--space-3); }
+.card-split-fields > .card-split-hint, .card-split-fields > .card-split-error { grid-column: 1 / -1; }
+.card-split-fields > label:last-of-type { grid-column: 1 / -1; }
+.card-split-hint { color: var(--color-text-muted); margin: 0; }
+.card-split-locked { color: var(--color-warning); grid-column: 1 / -1; }
+.card-split-error { color: var(--color-danger); }
+.card-split-error p { margin: 0; }
+.month-closure-blocker { background: var(--color-danger-bg); border: 1px solid var(--color-danger-border); display: grid; gap: var(--space-2); }
+.month-closure-blocker p { margin: 0; }
+.month-closure-blocker-message { font-weight: 650; }
+.month-closure-blocker-list { margin: 0; padding-left: var(--space-4); }
+.month-closure-blocker .button { justify-self: start; text-decoration: none; }
+
+@media (max-width: 600px) {
+  .pending-split-row { grid-template-columns: 1fr; }
+  .card-split-fields { grid-template-columns: 1fr; }
+}
+.card-funding { border: 0; display: grid; gap: var(--space-2); grid-column: 1 / -1; margin: 0; min-width: 0; padding: 0; }
+.card-funding > legend { color: var(--color-text-muted); font-weight: 600; padding: 0; }
+.card-funding-options { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-4); }
+.card-funding-source { grid-column: 1 / -1; margin: 0; }

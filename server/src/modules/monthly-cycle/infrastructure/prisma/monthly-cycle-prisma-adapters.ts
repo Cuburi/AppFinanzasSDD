@@ -1,14 +1,30 @@
 import { MonthStatus, MovementType, PaymentMethod, Prisma } from "../../../../lib/prisma-client.js";
-import type { MonthlyCyclePorts } from "../../application/ports/monthly-cycle-ports.js";
+import type { CardPurchaseSplitData, MonthlyCyclePorts } from "../../application/ports/monthly-cycle-ports.js";
 import { decimal, roundMoney } from "../../shared/money.js";
 import type { MonthlyCycleMoney } from "../../shared/money.js";
 import { DomainError, SemanticError } from "../../shared/service-errors.js";
-import { monthInclude, templateInclude, type MonthRecord, type MonthlyCycleDb } from "../../shared/service-types.js";
+import { cardPurchaseSplitInclude, lockedCardPurchaseSplitInclude, monthInclude, pendingCardPurchaseSplitInclude, templateInclude, type MonthRecord, type MonthlyCycleDb } from "../../shared/service-types.js";
 import type { TemplateInput } from "../../dto/index.js";
 
 import { businessDateToPrisma } from "../../../../shared/business-date.js";
 
 export type MonthlyCyclePrismaPortSet = Omit<MonthlyCyclePorts, "transactionRunner">;
+
+/**
+ * An ACTIVE month also carries the parts of last month's split card purchases that are still pending (S6): its Disponible
+ * deducts them and it cannot be closed until they are resolved. Other months, and months without pending parts, are returned as stored.
+ */
+const withPendingSplits = async (db: MonthlyCycleDb, month: MonthRecord): Promise<MonthRecord> => {
+  if (month.status !== MonthStatus.ACTIVE) return month;
+  const previous = month.month === 1 ? { year: month.year - 1, month: 12 } : { year: month.year, month: month.month - 1 };
+  const pending = await db.cardPurchaseSplit.findMany({
+    where: { status: "PENDING", movement: { month: previous } },
+    include: pendingCardPurchaseSplitInclude,
+    orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+  });
+
+  return pending.length > 0 ? { ...month, pendingCardPurchaseSplits: pending } : month;
+};
 
 const readMonthById = async (db: MonthlyCycleDb, monthId: string): Promise<MonthRecord> => {
   const month = await db.month.findUnique({ where: { id: monthId }, include: monthInclude });
@@ -17,7 +33,7 @@ const readMonthById = async (db: MonthlyCycleDb, monthId: string): Promise<Month
     throw new SemanticError("NOT_FOUND", 404, "No se encontró el mes.");
   }
 
-  return month as MonthRecord;
+  return withPendingSplits(db, month as MonthRecord);
 };
 
 const ensurePocketIsActive = async (db: MonthlyCycleDb, pocketId: string, label: string, strict = false) => {
@@ -45,6 +61,12 @@ const ensureCreditCardIsActive = async (db: MonthlyCycleDb, ownerId: string, cre
 
 const toPrismaDecimal = (value: MonthlyCycleMoney) => new Prisma.Decimal(value.toString());
 
+const toPrismaSplit = (split: CardPurchaseSplitData) => ({
+  nextMonthAmount: toPrismaDecimal(split.nextMonthAmount),
+  nextTemplateSubcategoryId: split.nextTemplateSubcategoryId,
+  ...(split.resolved ? { status: split.resolved.status, resolutionMovementId: split.resolved.resolutionMovementId, resolvedAt: split.resolved.resolvedAt } : {}),
+});
+
 export const createMonthlyCyclePrismaAdapters = (db: MonthlyCycleDb): MonthlyCyclePrismaPortSet => ({
   months: {
     async findActive() {
@@ -54,7 +76,7 @@ export const createMonthlyCyclePrismaAdapters = (db: MonthlyCycleDb): MonthlyCyc
         include: monthInclude,
       });
 
-      return month ? (month as MonthRecord) : null;
+      return month ? withPendingSplits(db, month as MonthRecord) : null;
     },
     async findLatestClosed() {
       return await db.month.findFirst({ where: { status: MonthStatus.CLOSED }, orderBy: [{ year: "desc" }, { month: "desc" }], include: monthInclude }) as MonthRecord | null;
@@ -93,8 +115,8 @@ export const createMonthlyCyclePrismaAdapters = (db: MonthlyCycleDb): MonthlyCyc
 
       return priorClosedMonth && "categories" in priorClosedMonth ? (priorClosedMonth as MonthRecord) : null;
     },
-    createFromTemplate(input) {
-      return db.month.create({
+    async createFromTemplate(input) {
+      return withPendingSplits(db, await db.month.create({
         data: {
           year: input.year,
           month: input.month,
@@ -119,7 +141,7 @@ export const createMonthlyCyclePrismaAdapters = (db: MonthlyCycleDb): MonthlyCyc
           },
         },
         include: monthInclude,
-      });
+      }));
     },
     close(monthId, allocation) {
       return db.month.update({
@@ -197,15 +219,37 @@ export const createMonthlyCyclePrismaAdapters = (db: MonthlyCycleDb): MonthlyCyc
     },
   },
   movements: {
+    async activeTemplateSubcategoryExists(templateSubcategoryId) {
+      return (await db.templateSubcategory.findFirst({ where: { id: templateSubcategoryId, active: true }, select: { id: true } })) !== null;
+    },
     findById(movementId) {
-      return db.movement.findUnique({ where: { id: movementId } });
+      return db.movement.findUnique({ where: { id: movementId }, include: cardPurchaseSplitInclude });
     },
     async findPaymentLinks(movementId) {
-      const [statementLink, fundedInstallments] = await Promise.all([
+      const [statementLink, fundedInstallments, resolvedSplits] = await Promise.all([
         db.creditCardStatementPaymentPurchase.count({ where: { movementId } }),
         db.creditCardInstallment.count({ where: { movementId } }),
+        db.cardPurchaseSplit.count({ where: { resolutionMovementId: movementId } }),
       ]);
-      return { paidInCardStatement: statementLink > 0, fundedCardInstallments: fundedInstallments > 0 };
+      return { paidInCardStatement: statementLink > 0, fundedCardInstallments: fundedInstallments > 0, resolvesCardPurchaseSplit: resolvedSplits > 0 };
+    },
+    async cardStatementHasPayments({ creditCardId, occurredAt }) {
+      const rows = await db.$queryRaw<Array<{ id: string }>>(Prisma.sql`
+        SELECT s."id" FROM "CreditCardStatement" s
+        WHERE s."creditCardId" = ${creditCardId} AND ${occurredAt}::date BETWEEN s."periodStart" AND s."periodEnd"
+          AND EXISTS (SELECT 1 FROM "CreditCardStatementPayment" p WHERE p."statementId" = s."id")
+        LIMIT 1`);
+      return rows.length > 0;
+    },
+    async lockCardPurchaseSplit(splitId) {
+      const locked = await db.$queryRaw<Array<{ id: string }>>(Prisma.sql`SELECT "id" FROM "CardPurchaseSplit" WHERE "id" = ${splitId} FOR UPDATE`);
+      if (locked.length === 0) return null;
+      // Read after locking so a resolution committed by a concurrent request is seen.
+      return db.cardPurchaseSplit.findUnique({ where: { id: splitId }, include: lockedCardPurchaseSplitInclude });
+    },
+    async resolveCardPurchaseSplit({ splitId, status, resolutionMovementId, resolvedAt }) {
+      const result = await db.cardPurchaseSplit.updateMany({ where: { id: splitId, status: "PENDING" }, data: { status, resolutionMovementId, resolvedAt } });
+      if (result.count !== 1) throw new DomainError(409, "La parte del mes siguiente ya se resolvió.");
     },
     async create(args: {
       id?: string;
@@ -221,8 +265,17 @@ export const createMonthlyCyclePrismaAdapters = (db: MonthlyCycleDb): MonthlyCyc
       targetPocketId?: string | null;
       externalSourceLabel?: string | null;
       creditCardId?: string | null;
+      cardPurchaseSplit?: CardPurchaseSplitData;
     }) {
-      await db.movement.create({ data: { ...args, amount: toPrismaDecimal(args.amount), sourceSubcategoryId: args.sourceSubcategoryId ?? null } });
+      const { cardPurchaseSplit, ...movement } = args;
+      await db.movement.create({
+        data: {
+          ...movement,
+          amount: toPrismaDecimal(args.amount),
+          sourceSubcategoryId: args.sourceSubcategoryId ?? null,
+          ...(cardPurchaseSplit ? { cardPurchaseSplit: { create: toPrismaSplit(cardPurchaseSplit) } } : {}),
+        },
+      });
     },
     async updateExpense(input) {
       await db.movement.update({
@@ -234,6 +287,9 @@ export const createMonthlyCyclePrismaAdapters = (db: MonthlyCycleDb): MonthlyCyc
           paymentMethod: input.paymentMethod,
           sourceSubcategoryId: input.sourceSubcategoryId,
           creditCardId: input.creditCardId,
+          ...(input.cardPurchaseSplit === undefined
+            ? {}
+            : { cardPurchaseSplit: input.cardPurchaseSplit === null ? { delete: true as const } : { upsert: { create: toPrismaSplit(input.cardPurchaseSplit), update: toPrismaSplit(input.cardPurchaseSplit) } } }),
         },
       });
     },
@@ -258,6 +314,7 @@ export const createMonthlyCyclePrismaAdapters = (db: MonthlyCycleDb): MonthlyCyc
             : {}),
         },
         orderBy: [{ occurredAt: "desc" }, { createdAt: "desc" }],
+        include: cardPurchaseSplitInclude,
       });
     },
     async findCashLedgerEvents(monthId) {

@@ -1,5 +1,6 @@
 import { Prisma, type PrismaClient } from "../../../../lib/prisma-client.js";
 import type { CreditCardStatementRepository, StoredCreditCardStatement, StoredStatementPurchase } from "../../application/ports/credit-card-statement-repository.port.js";
+import { listPendingSplitsInPeriod } from "./credit-card-purchase-split-prisma-adapter.js";
 
 import { businessDateFromPrisma, businessDateToPrisma } from "../../../../shared/business-date.js";
 
@@ -121,7 +122,7 @@ export const createCreditCardStatementPrismaRepository = (db: PrismaClient): Cre
       // Lock the statement so concurrent payments are checked one at a time against the remaining balance.
       const current = await lockStatement(tx, ownerId, statementId);
       if (!current) return null;
-      guard(current);
+      await guard(current, { listPendingSplits: (creditCardId, periodStart, periodEnd) => listPendingSplitsInPeriod(tx, creditCardId, periodStart, periodEnd) });
       await tx.creditCardStatementPayment.create({
         data: { statementId, amount: toDecimal(payment.amount), paidAt: businessDateToPrisma(payment.paidAt), notes: payment.notes },
       });

@@ -2,6 +2,7 @@ import { MovementType, PaymentMethod } from "../application/monthly-cycle-types.
 
 import type { BasicMonthlyReportView, BasicReportSubcategoryView, BasicReportUncategorizedView } from "../dto/index.js";
 import { calculateMonthBalances } from "../balance-calculator.js";
+import { currentMonthExpenseAmount } from "../shared/card-purchase-split.js";
 import { calculateCashBalance } from "../shared/cash-ledger.js";
 import { decimalToNumber, roundMoney } from "../shared/money.js";
 import type { MonthRecord } from "../shared/service-types.js";
@@ -37,7 +38,7 @@ const buildSpendingBySubcategory = (month: MonthRecord, contexts: Map<string, Su
   for (const movement of month.movements) {
     if (movement.type !== MovementType.EXPENSE) continue;
 
-    const amount = decimalToNumber(movement.amount);
+    const amount = currentMonthExpenseAmount(movement);
     if (movement.sourceSubcategoryId) {
       totals.set(movement.sourceSubcategoryId, roundMoney((totals.get(movement.sourceSubcategoryId) ?? 0) + amount));
     }

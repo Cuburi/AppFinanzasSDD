@@ -10,7 +10,11 @@ import { MonthlyLedger } from "../features/monthly-cycle/active-month-dashboard/
 import { useActiveMonthDashboard } from "../features/monthly-cycle/active-month-dashboard/controllers/useActiveMonthDashboard";
 import { useActiveMonthLedger } from "../features/monthly-cycle/active-month-dashboard/controllers/useActiveMonthLedger";
 import { buildMonthlyLedgerViewModel } from "../features/monthly-cycle/active-month-dashboard/model/monthlyLedger";
-import type { CreditCardView, ExpenseHistoryItem, Month, MonthCategory, MonthlyIncome, MonthSubcategory, PaymentMethod, SavingsPocket } from "../types";
+import { CardPurchaseFundingFields, insufficientPocketMessage } from "../features/monthly-cycle/card-purchase-split/CardPurchaseFundingFields";
+import { CardPurchaseSplitFields } from "../features/monthly-cycle/card-purchase-split/CardPurchaseSplitFields";
+import { PendingSplitsBanner } from "../features/monthly-cycle/card-purchase-split/PendingSplitsBanner";
+import { defaultThisMonthAmount, fundingLabel, nextMonthName, splitStatusLabels, splitAmountsText, splitStatusTones, splitSummary, templateSubcategoryOptions, type FundingChoice, type TemplateSubcategoryOption } from "../features/monthly-cycle/card-purchase-split/splitModel";
+import type { CardPurchaseFundingSource, CardPurchaseSplitInput, CreditCardView, ExpenseHistoryItem, ExpenseHistorySplit, Month, MonthCategory, MonthlyIncome, MonthSubcategory, PaymentMethod, SavingsPocket } from "../types";
 
 const now = new Date();
 
@@ -58,6 +62,14 @@ export const ActiveMonthPage = () => {
   const [expensePaymentMethod, setExpensePaymentMethod] = useState<PaymentMethod>("NON_CASH");
   const [expenseCreditCardId, setExpenseCreditCardId] = useState("");
   const [expenseInstallments, setExpenseInstallments] = useState("1");
+  // "Repartir entre meses": `null` this-month digits means "not edited yet", so the default half follows the amount (S10).
+  // "¿De dónde sale la plata?" (S11): the split is one of four choices; the pocket and external ones are only for new purchases.
+  const [fundingChoice, setFundingChoice] = useState<FundingChoice>("MONTH");
+  const [fundingPocketId, setFundingPocketId] = useState("");
+  const [splitThisMonth, setSplitThisMonth] = useState<string | null>(null);
+  const [splitSubcategoryId, setSplitSubcategoryId] = useState("");
+  const [editingSplit, setEditingSplit] = useState<ExpenseHistorySplit | null>(null);
+  const [templateOptions, setTemplateOptions] = useState<{ status: "idle" | "loading" | "ready" | "error"; options: TemplateSubcategoryOption[] }>({ status: "idle", options: [] });
   // One key per intended installment purchase: a retry of the same data reuses it so the server stores it once.
   const installmentPurchaseKey = useRef<{ signature: string; key: string } | null>(null);
   const [editingExpenseId, setEditingExpenseId] = useState<string | null>(null);
@@ -152,6 +164,14 @@ export const ActiveMonthPage = () => {
     resetCorrectionForms();
   };
 
+  const loadTemplateOptions = () => {
+    setTemplateOptions((current) => ({ ...current, status: "loading" }));
+    api
+      .getTemplate()
+      .then((template) => setTemplateOptions({ status: "ready", options: templateSubcategoryOptions(template) }))
+      .catch(() => setTemplateOptions({ status: "error", options: [] }));
+  };
+
   const loadActivePockets = async () => {
     setPocketsLoadStatus("loading");
     setError(null);
@@ -238,6 +258,23 @@ export const ActiveMonthPage = () => {
   const actualSpent = monthlyExpenseHistory.reduce((total, expense) => total + expense.amount, 0);
   const hasCurrentMonthlyExpenseHistory = monthlyExpenseHistoryStatus === "ready" && monthlyExpenseHistoryMonthId === activeMonth?.id;
   const budgetPercent = plannedBudget === 0 ? 0 : Math.min(100, Math.round((spentBudget / plannedBudget) * 100));
+  const expenseTotal = parseAmountInput(expenseAmount);
+  const splitEnabled = fundingChoice === "SPLIT";
+  const splitResolved = Boolean(editingExpenseId && editingSplit && editingSplit.status !== "PENDING");
+  const editingFunding = splitResolved ? editingSplit?.funding ?? null : null;
+  const pendingEditingSplit = editingExpenseId && editingSplit?.status === "PENDING" ? editingSplit : null;
+  const splitAvailable = Boolean(expenseCreditCardId) && expensePaymentMethod !== "CASH" && Number(expenseInstallments) === 1 && !splitResolved;
+  const splitActive = splitAvailable && splitEnabled;
+  const fundingSourceActive = splitAvailable && !editingExpenseId && (fundingChoice === "POCKET" || fundingChoice === "EXTERNAL");
+  const fundingPocket = activePockets.find((pocket) => pocket.id === fundingPocketId);
+  const splitThisMonthDigits = splitThisMonth ?? (expenseTotal > 0 ? String(defaultThisMonthAmount(expenseTotal)) : "");
+  const splitThisMonthAmount = parseAmountInput(splitThisMonthDigits);
+  const splitNextAmount = expenseTotal - splitThisMonthAmount;
+  const splitNextMonthName = activeMonth ? nextMonthName(activeMonth.year, activeMonth.month) : "";
+
+  useEffect(() => {
+    if (splitActive && templateOptions.status === "idle") loadTemplateOptions();
+  }, [splitActive, templateOptions.status]);
 
   const resetIncomeForm = (monthData = activeMonth) => {
     setIncomeSourceName("");
@@ -262,6 +299,11 @@ export const ActiveMonthPage = () => {
     setExpensePaymentMethod("NON_CASH");
     setExpenseCreditCardId("");
     setExpenseInstallments("1");
+    setFundingChoice("MONTH");
+    setFundingPocketId("");
+    setSplitThisMonth(null);
+    setSplitSubcategoryId("");
+    setEditingSplit(null);
     setEditingExpenseId(null);
   };
 
@@ -349,6 +391,12 @@ export const ActiveMonthPage = () => {
     setExpensePaymentMethod(expense.paymentMethod);
     setExpenseCreditCardId(expense.paymentMethod === "CASH" ? "" : expense.creditCardId ?? "");
     setExpenseInstallments("1");
+    const pendingSplit = expense.split?.status === "PENDING" ? expense.split : null;
+    setEditingSplit(expense.split ?? null);
+    setFundingChoice(pendingSplit !== null ? "SPLIT" : "MONTH");
+    setFundingPocketId("");
+    setSplitThisMonth(pendingSplit ? toMoneyInputValue(pendingSplit.currentMonthAmount) : null);
+    setSplitSubcategoryId(pendingSplit?.nextSubcategory?.id ?? "");
     setEditingExpenseId(expense.id);
   };
 
@@ -462,25 +510,67 @@ export const ActiveMonthPage = () => {
       await handleInstallmentPurchase(installmentCount);
       return;
     }
+    // Omitted keeps the stored split on update; `null` removes it; an object creates or changes it (S7).
+    let split: CardPurchaseSplitInput | null | undefined;
+    if (splitActive) {
+      const unchanged = pendingEditingSplit !== null && splitNextAmount === pendingEditingSplit.nextMonthAmount && splitSubcategoryId === (pendingEditingSplit.nextSubcategory?.id ?? "");
+      if (!unchanged) {
+        if (splitThisMonthAmount <= 0) {
+          setExpenseFeedback({ kind: "error", text: "La parte de este mes debe ser mayor que cero." });
+          return;
+        }
+        if (splitNextAmount <= 0) {
+          setExpenseFeedback({ kind: "error", text: "La parte del mes siguiente debe ser mayor que cero: lo de este mes debe ser menor que el total de la compra." });
+          return;
+        }
+        // Sin categoría (empty) omits the subcategory: the next part is uncategorized (S3).
+        split = splitSubcategoryId === "" ? { nextMonthAmount: splitNextAmount } : { nextMonthAmount: splitNextAmount, nextSubcategoryId: splitSubcategoryId };
+      }
+    } else if (pendingEditingSplit) {
+      split = null;
+    }
+    let fundingSource: CardPurchaseFundingSource | undefined;
+    if (fundingSourceActive) {
+      if (fundingChoice === "EXTERNAL") fundingSource = { type: "EXTERNAL" };
+      else {
+        if (!fundingPocket) {
+          setExpenseFeedback({ kind: "error", text: "Elegí el bolsillo del que sale la plata." });
+          return;
+        }
+        const shortage = insufficientPocketMessage(fundingPocket, expenseTotal);
+        if (shortage) {
+          setExpenseFeedback({ kind: "error", text: shortage });
+          return;
+        }
+        fundingSource = { type: "POCKET", pocketId: fundingPocket.id };
+      }
+    }
     const input = {
       monthId: activeMonth.id,
       sourceSubcategoryId: expenseSubcategoryId || null,
       amount: parseAmountInput(expenseAmount),
       description: expenseDescription,
       occurredAt: expenseOccurredAt || defaultMovementDate(activeMonth),
-      paymentMethod: expenseCreditCardId ? "NON_CASH" : expensePaymentMethod,
+      paymentMethod: expenseCreditCardId ? "NON_CASH" as const : expensePaymentMethod,
       creditCardId: expensePaymentMethod === "CASH" ? null : expenseCreditCardId || null,
     };
+    const splitNote = split
+      ? ` Repartido: ${splitAmountsText(splitThisMonthAmount, split.nextMonthAmount, splitNextMonthName)}. La parte de ${splitNextMonthName} queda pendiente hasta que la confirmes al abrir ese mes.`
+      : split === null
+        ? " El reparto entre meses se quitó."
+        : "";
+    const fundingNote = fundingSource?.type === "POCKET" ? ` No resta de este mes: sale del bolsillo ${fundingPocket?.name ?? ""}.` : fundingSource ? " No resta de este mes: plata externa." : "";
 
     setExpenseSubmitting(true);
     try {
       await applyActiveMonthCorrection(
-        () => (editingExpenseId ? api.updateExpense({ ...input, expenseId: editingExpenseId }) : api.recordExpense(input)),
-        editingExpenseId ? "Gasto actualizado en el mes activo y saldos recalculados." : "Gasto registrado y saldos recalculados.",
+        () => (editingExpenseId ? api.updateExpense({ ...input, expenseId: editingExpenseId, ...(split !== undefined ? { split } : {}) }) : api.recordExpense({ ...input, ...(split ? { split } : {}), ...(fundingSource ? { fundingSource } : {}) })),
+        `${editingExpenseId ? "Gasto actualizado en el mes activo y saldos recalculados." : "Gasto registrado y saldos recalculados."}${splitNote}${fundingNote}`,
         editingExpenseId ? "No se pudo actualizar el gasto." : "No se pudo registrar el gasto.",
         resetExpenseForm,
         setExpenseFeedback,
       );
+      if (fundingSource?.type === "POCKET") await loadActivePockets();
     } finally {
       setExpenseSubmitting(false);
     }
@@ -492,13 +582,14 @@ export const ActiveMonthPage = () => {
     try {
       await applyActiveMonthCorrection(
         () => api.deleteExpense(activeMonth.id, expense.id),
-        "Gasto eliminado del mes activo y saldos recalculados.",
+        `Gasto eliminado del mes activo y saldos recalculados.${expense.split?.funding?.type === "POCKET" ? " El dinero volvió al bolsillo." : ""}`,
         "No se pudo eliminar el gasto.",
         (updatedMonth) => {
           if (editingExpenseId === expense.id) resetExpenseForm(updatedMonth);
         },
         setExpenseFeedback,
       );
+      if (expense.split?.funding?.type === "POCKET") await loadActivePockets();
     } finally {
       setExpenseSubmitting(false);
     }
@@ -718,6 +809,15 @@ export const ActiveMonthPage = () => {
     }
   };
 
+  const handleSplitResolved = async (updatedMonth: Month, text: string) => {
+    dashboard.replaceMonth(updatedMonth);
+    setError(null);
+    setMessage(text);
+    await refreshExpenseHistoryBestEffort(updatedMonth.id);
+    await ledger.retry();
+    await loadActivePockets();
+  };
+
   const availabilityState = activeMonth?.availableMoney && activeMonth.availableMoney > 0
     ? { label: "Disponible positivo", tone: "success" as const }
     : activeMonth?.availableMoney && activeMonth.availableMoney < 0
@@ -853,6 +953,7 @@ export const ActiveMonthPage = () => {
         <StatusPill tone={availabilityState.tone}>{availabilityState.label}</StatusPill>
         <p className="eyebrow">Disponible del mes</p>
         <p className="financial-primary-value">{formatCop(activeMonth.availableMoney)}</p>
+        {activeMonth.pendingSplitsAmount ? <p className="hero-pending-note">{`incluye ${formatCop(activeMonth.pendingSplitsAmount)} pendientes`}</p> : null}
         <p className="financial-primary-description">Lo que queda para decidir y mover durante este mes.</p>
         <p className="sr-only">{activeMonth.availableMoney < 0 ? "Tendencia negativa" : "Tendencia positiva"}</p>
       </div>
@@ -882,17 +983,17 @@ export const ActiveMonthPage = () => {
       formId="expense-form"
       mode={editingExpenseId ? "edit" : "create"}
       onSubmit={handleExpense}
-      primaryFields={<><label className="field expense-amount-field"><span>Monto</span><MoneyInput ref={expenseAmountInputRef} value={expenseAmount} onValueChange={setExpenseAmount} required /></label><div className="expense-category-fields"><label className="field expense-category-field"><span>Categoría del gasto</span><select value={expenseCategoryId} onChange={handleExpenseCategoryChange}><option value="">Sin categoría</option>{activeMonth.categories.map((category) => <option key={category.id} value={category.id}>{category.name}</option>)}</select></label><label className="field expense-subcategory-field"><span>Subcategoría del gasto</span><select disabled={!expenseCategory} required={Boolean(expenseCategory) && !(expenseCreditCardId && !editingExpenseId && Number(expenseInstallments) !== 1)} value={expenseSubcategoryId} onChange={(event) => setExpenseSubcategoryId(event.target.value)}><option value="">{expenseCategory ? "Selecciona una subcategoría" : "Selecciona primero una categoría"}</option>{expenseCategory?.subcategories.map((subcategory) => <option key={subcategory.id} value={subcategory.id}>{subcategory.name} ({formatCop(subcategory.available)})</option>)}</select></label></div></>}
+      primaryFields={<><label className="field expense-amount-field"><span>Monto</span><MoneyInput ref={expenseAmountInputRef} disabled={splitResolved} value={expenseAmount} onValueChange={setExpenseAmount} required /></label><div className="expense-category-fields"><label className="field expense-category-field"><span>Categoría del gasto</span><select value={expenseCategoryId} onChange={handleExpenseCategoryChange}><option value="">Sin categoría</option>{activeMonth.categories.map((category) => <option key={category.id} value={category.id}>{category.name}</option>)}</select></label><label className="field expense-subcategory-field"><span>Subcategoría del gasto</span><select disabled={!expenseCategory} required={Boolean(expenseCategory) && !(expenseCreditCardId && !editingExpenseId && Number(expenseInstallments) !== 1)} value={expenseSubcategoryId} onChange={(event) => setExpenseSubcategoryId(event.target.value)}><option value="">{expenseCategory ? "Selecciona una subcategoría" : "Selecciona primero una categoría"}</option>{expenseCategory?.subcategories.map((subcategory) => <option key={subcategory.id} value={subcategory.id}>{subcategory.name} ({formatCop(subcategory.available)})</option>)}</select></label></div></>}
       purpose={editingExpenseId ? "Corrección del mes" : "Movimiento del mes"}
       slipRef={expenseSlipRef}
-      supportingFields={<><label className="field"><span>Fecha del gasto</span><input type="date" value={expenseOccurredAt || defaultMovementDate(activeMonth)} onChange={(event) => setExpenseOccurredAt(event.target.value)} required /></label><label className="field"><span>Método de pago</span><select value={expensePaymentMethod} onChange={handleExpensePaymentMethodChange} required><option value="NON_CASH">No efectivo</option><option value="CASH">Efectivo</option></select></label><label className="field"><span>Tarjeta de crédito (opcional)</span><select value={expenseCreditCardId} onChange={handleExpenseCreditCardChange}><option value="">Sin tarjeta / efectivo</option>{activeCreditCards.map((card) => <option key={card.id} value={card.id}>{formatCreditCardLabel(card)}</option>)}</select></label>{expenseCreditCardId && !editingExpenseId ? <label className="field"><span>Cuotas</span><input inputMode="numeric" type="number" value={expenseInstallments} onChange={(event) => setExpenseInstallments(event.target.value)} /></label> : null}<label className="field expense-description-field"><span>{expenseCreditCardId && !editingExpenseId && Number(expenseInstallments) > 1 ? "Descripción" : "Descripción (opcional)"}</span><input value={expenseDescription} onChange={(event) => setExpenseDescription(event.target.value)} /></label></>}
+      supportingFields={<><label className="field"><span>Fecha del gasto</span><input disabled={splitResolved} type="date" value={expenseOccurredAt || defaultMovementDate(activeMonth)} onChange={(event) => setExpenseOccurredAt(event.target.value)} required /></label><label className="field"><span>Método de pago</span><select disabled={splitResolved} value={expensePaymentMethod} onChange={handleExpensePaymentMethodChange} required><option value="NON_CASH">No efectivo</option><option value="CASH">Efectivo</option></select></label><label className="field"><span>Tarjeta de crédito (opcional)</span><select disabled={splitResolved} value={expenseCreditCardId} onChange={handleExpenseCreditCardChange}><option value="">Sin tarjeta / efectivo</option>{activeCreditCards.map((card) => <option key={card.id} value={card.id}>{formatCreditCardLabel(card)}</option>)}</select></label>{expenseCreditCardId && !editingExpenseId ? <label className="field"><span>Cuotas</span><input inputMode="numeric" type="number" value={expenseInstallments} onChange={(event) => setExpenseInstallments(event.target.value)} /></label> : null}<label className="field expense-description-field"><span>{expenseCreditCardId && !editingExpenseId && Number(expenseInstallments) > 1 ? "Descripción" : "Descripción (opcional)"}</span><input value={expenseDescription} onChange={(event) => setExpenseDescription(event.target.value)} /></label>{splitAvailable ? <CardPurchaseFundingFields amount={expenseTotal} choice={fundingChoice} disabled={submitting} moneyOptions={!editingExpenseId} onChoiceChange={setFundingChoice} onPocketChange={setFundingPocketId} pocketId={fundingPocketId} pockets={activePockets} pocketsStatus={pocketsLoadStatus}><CardPurchaseSplitFields currentOption={pendingEditingSplit?.nextSubcategory} disabled={submitting} nextAmount={splitNextAmount} nextMonth={splitNextMonthName} onRetryTemplate={loadTemplateOptions} onSubcategoryChange={setSplitSubcategoryId} onThisMonthChange={setSplitThisMonth} options={templateOptions.options} subcategoryId={splitSubcategoryId} templateStatus={templateOptions.status} thisMonth={splitThisMonthDigits} /></CardPurchaseFundingFields> : null}{editingFunding ? <div className="card-split-section"><p className="card-funding-source"><strong>{fundingLabel(editingFunding)}</strong></p><p className="card-split-hint card-split-locked">Para cambiar el origen del dinero, borrá la compra y registrala de nuevo. El monto, la fecha y la tarjeta quedan bloqueados.</p></div> : splitResolved ? <p className="card-split-hint card-split-locked">La parte del mes siguiente ya se resolvió: el monto, la fecha y la tarjeta quedan bloqueados.</p> : null}</>}
       title={editingExpenseId ? "Corregir gasto registrado" : "Registrar gasto"}
       variant="primary"
     />
   ) : null;
 
   return (
-    <ActiveMonthDashboard expenseContent={expenseCapture} financialContent={financialSummary} input={openMonthInput} onInputChange={setOpenMonthInput} onOpenMonth={(input) => void handleOpenMonth(input)} onRefresh={() => void refresh()} onRetry={() => void dashboard.refresh()} onRetryOpenMonth={(input) => void handleOpenMonth(input)} onRetrySupport={(source) => void dashboard.retrySupport(source)} pending={submitting} viewModel={dashboard.viewModel}>
+    <ActiveMonthDashboard alertContent={activeMonth && canMutateActiveMonth ? <PendingSplitsBanner disabled={submitting || expenseSubmitting} month={activeMonth} onResolved={handleSplitResolved} pockets={activePockets} /> : undefined} expenseContent={expenseCapture} financialContent={financialSummary} input={openMonthInput} onInputChange={setOpenMonthInput} onOpenMonth={(input) => void handleOpenMonth(input)} onRefresh={() => void refresh()} onRetry={() => void dashboard.refresh()} onRetryOpenMonth={(input) => void handleOpenMonth(input)} onRetrySupport={(source) => void dashboard.retrySupport(source)} pending={submitting} viewModel={dashboard.viewModel}>
     <section className="page stack-lg">
       {message ? <FeedbackBanner tone="success">{message}</FeedbackBanner> : null}
       {error ? <FeedbackBanner tone="error">{error}</FeedbackBanner> : null}
@@ -906,6 +1007,11 @@ export const ActiveMonthPage = () => {
             days={ledger.monthId === activeMonth.id ? buildMonthlyLedgerViewModel({ monthId: activeMonth.id, status: activeMonth.status, entries: ledger.entries }).days : []}
             actionLabel={(entry) => { const income = activeMonth.incomes.find((item) => item.id === entry.entryKey); return income ? `ingreso ${income.sourceName}` : `gasto ${entry.metadata.description ?? "sin descripción"}`; }}
             identityLabel={(entry) => { const income = activeMonth.incomes.find((item) => item.id === entry.entryKey); if (income) return `Fuente: ${income.sourceName}`; const expense = monthlyExpenseHistory.find((item) => item.id === entry.entryKey); return expense ? expense.category && expense.subcategory ? `Categoría: ${expense.category.name} / ${expense.subcategory.name}` : "Categoría: Sin categoría" : undefined; }}
+            splitLabel={(entry) => {
+              const split = monthlyExpenseHistory.find((item) => item.id === entry.entryKey)?.split;
+              if (split?.funding) return { summary: fundingLabel(split.funding), status: splitStatusLabels[split.status], tone: splitStatusTones[split.status] };
+              return split ? { summary: splitSummary(split, splitNextMonthName), status: splitStatusLabels[split.status], tone: splitStatusTones[split.status] } : undefined;
+            }}
             isActionable={(entry) => entry.eventType === "MONTHLY_INCOME"
               ? activeMonth.incomes.some((item) => item.id === entry.entryKey)
               : hasCurrentMonthlyExpenseHistory && monthlyExpenseHistory.some((item) => item.id === entry.entryKey)}

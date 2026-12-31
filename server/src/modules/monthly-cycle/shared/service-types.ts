@@ -1,5 +1,62 @@
 import type { MonthStatus, MovementType, PaymentMethod } from "../application/monthly-cycle-types.js";
+import type { CardPurchaseSplitStatusValue } from "./card-purchase-split.js";
 import type { MonthlyCycleMoney } from "./money.js";
+
+/** The deferred part of a split card purchase, as stored. */
+export type CardPurchaseSplitRecord = {
+  id: string;
+  nextMonthAmount: MonthlyCycleMoney;
+  nextTemplateSubcategoryId: string | null;
+  nextTemplateSubcategory?: { id: string; name: string } | null;
+  status: CardPurchaseSplitStatusValue;
+  /** The pocket withdrawal that resolved the record, when there is one; for a purchase funded from a pocket it names the pocket. */
+  resolutionMovementId?: string | null;
+  resolutionMovement?: { sourcePocket?: { id: string; name: string } | null } | null;
+};
+
+/** A PENDING part of a split card purchase of the previous calendar month, waiting to be resolved in the month that carries it. */
+export type PendingCardPurchaseSplitRecord = {
+  id: string;
+  movementId: string;
+  nextMonthAmount: MonthlyCycleMoney;
+  nextTemplateSubcategoryId: string | null;
+  movement: { description: string | null; amount: MonthlyCycleMoney; occurredAt: Date; creditCardId: string | null; creditCard?: { name: string } | null };
+};
+
+export const pendingCardPurchaseSplitInclude = {
+  movement: { select: { description: true, amount: true, occurredAt: true, creditCardId: true, creditCard: { select: { name: true } } } },
+};
+
+export const lockedCardPurchaseSplitInclude = {
+  movement: { select: { id: true, description: true, amount: true, occurredAt: true, monthId: true, creditCardId: true, month: { select: { year: true, month: true } } } },
+};
+
+export type LockedCardPurchaseSplitRecord = {
+  id: string;
+  status: CardPurchaseSplitStatusValue;
+  nextMonthAmount: MonthlyCycleMoney;
+  nextTemplateSubcategoryId: string | null;
+  movement: { id: string; description: string | null; amount: MonthlyCycleMoney; occurredAt: Date; monthId: string | null; creditCardId: string | null; month: { year: number; month: number } | null };
+};
+
+export const cardPurchaseSplitInclude = {
+  creditCard: { select: { name: true } },
+  cardPurchaseSplit: {
+    include: {
+      nextTemplateSubcategory: { select: { id: true, name: true } },
+      resolutionMovement: { select: { sourcePocket: { select: { id: true, name: true } } } },
+    },
+  },
+};
+
+/** What a split row is created with: the deferred part, and the resolution too when the purchase is funded at registration. */
+export type CardPurchaseSplitCreateData = {
+  nextMonthAmount: MonthlyCycleMoney;
+  nextTemplateSubcategoryId: string | null;
+  status?: "POCKET" | "EXTERNAL";
+  resolutionMovementId?: string | null;
+  resolvedAt?: Date;
+};
 
 export const templateInclude = {
   subcategories: {
@@ -18,6 +75,7 @@ export const monthInclude = {
   },
   movements: {
     orderBy: [{ occurredAt: "asc" as const }, { createdAt: "asc" as const }],
+    include: cardPurchaseSplitInclude,
   },
   incomes: {
     orderBy: [{ receivedAt: "asc" as const }, { createdAt: "asc" as const }],
@@ -50,6 +108,8 @@ export type MonthRecord = {
   closureCarryAmount?: MonthlyCycleMoney | null;
   closureExcludedAmount?: MonthlyCycleMoney | null;
   closureShortfallAmount?: MonthlyCycleMoney | null;
+  /** Only loaded for an ACTIVE month: parts of last month's split purchases still pending (S6). */
+  pendingCardPurchaseSplits?: PendingCardPurchaseSplitRecord[];
   incomes?: Array<{
     id: string;
     monthId: string;
@@ -88,12 +148,27 @@ export type MonthRecord = {
     sourcePocketId: string | null;
     targetPocketId: string | null;
     creditCardId?: string | null;
+    creditCard?: { name: string } | null;
+    cardPurchaseSplit?: CardPurchaseSplitRecord | null;
   }>;
 };
 
 export type MonthlyIncomeRecord = NonNullable<MonthRecord["incomes"]>[number];
 
 export type MonthlyCycleDb = {
+  cardPurchaseSplit: {
+    count(args: { where: { resolutionMovementId: string } }): Promise<number>;
+    findUnique(args: { where: { id: string }; include: typeof lockedCardPurchaseSplitInclude }): Promise<LockedCardPurchaseSplitRecord | null>;
+    updateMany(args: {
+      where: { id: string; status: "PENDING" };
+      data: { status: "APPLIED" | "POCKET" | "EXTERNAL"; resolutionMovementId: string | null; resolvedAt: Date };
+    }): Promise<{ count: number }>;
+    findMany(args: {
+      where: { status: "PENDING"; movement: { month: { year: number; month: number } } };
+      include: typeof pendingCardPurchaseSplitInclude;
+      orderBy: Array<{ createdAt: "asc" } | { id: "asc" }>;
+    }): Promise<PendingCardPurchaseSplitRecord[]>;
+  };
   $transaction<T>(callback: (tx: MonthlyCycleDb) => Promise<T>): Promise<T>;
   $queryRaw<T>(query: unknown): Promise<T>;
   $queryRawUnsafe<T>(query: string): Promise<T>;
@@ -117,6 +192,7 @@ export type MonthlyCycleDb = {
     update(args: { where: { id: string }; data: { name: string; sortOrder: number } }): Promise<unknown>;
   };
   templateSubcategory: {
+    findFirst(args: { where: { id: string; active: true }; select: { id: true } }): Promise<{ id: string } | null>;
     create(args: {
       data: {
         categoryId: string;
@@ -169,7 +245,7 @@ export type MonthlyCycleDb = {
     }): Promise<MonthRecord>;
   };
   movement: {
-    findUnique(args: { where: { id: string } }): Promise<MonthRecord["movements"][number] | null>;
+    findUnique(args: { where: { id: string }; include?: typeof cardPurchaseSplitInclude }): Promise<MonthRecord["movements"][number] | null>;
     findMany(args: unknown): Promise<
       Array<{
         id?: string;
@@ -185,6 +261,7 @@ export type MonthlyCycleDb = {
         sourcePocketId: string | null;
         targetPocketId: string | null;
         creditCardId?: string | null;
+        cardPurchaseSplit?: CardPurchaseSplitRecord | null;
       }>
     >;
     create(args: {
@@ -201,6 +278,7 @@ export type MonthlyCycleDb = {
         targetPocketId?: string | null;
         externalSourceLabel?: string | null;
         creditCardId?: string | null;
+        cardPurchaseSplit?: { create: CardPurchaseSplitCreateData };
       };
     }): Promise<unknown>;
     update(args: {
@@ -212,6 +290,9 @@ export type MonthlyCycleDb = {
         paymentMethod?: PaymentMethod;
         sourceSubcategoryId?: string | null;
         creditCardId?: string | null;
+        cardPurchaseSplit?:
+          | { upsert: { create: CardPurchaseSplitCreateData; update: CardPurchaseSplitCreateData } }
+          | { delete: true };
       };
     }): Promise<unknown>;
     delete(args: { where: { id: string } }): Promise<unknown>;

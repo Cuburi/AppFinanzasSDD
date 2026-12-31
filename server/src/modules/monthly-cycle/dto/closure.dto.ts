@@ -1,4 +1,5 @@
 import { DomainError } from "../shared/service-errors.js";
+import type { PendingCardPurchaseSplitView } from "./month.dto.js";
 
 export type ClosurePendingSurplusView = {
   subcategoryId: string;
@@ -57,5 +58,9 @@ export type ClosureReviewView = {
   warningsKey: string | null;
   shortfallAmount: number;
   requiresDisposition?: boolean;
+  /** Only while parts of last month's split purchases are pending: the month cannot close until they are resolved (S6). */
+  pendingSplits?: PendingCardPurchaseSplitView[];
+  pendingSplitsAmount?: number;
+  pendingSplitsBlocker?: string;
   closureAllocation?: ClosureAllocationView | null;
 };

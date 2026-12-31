@@ -35,10 +35,11 @@ const fixture = () => {
     months: { findById: async () => month, lockForMutation: async () => month },
     movements: {
       findPaymentLinks: async () => ({ paidInCardStatement: false, fundedCardInstallments: false }),
+      activeTemplateSubcategoryExists: async () => true,
       create: async (input: Parameters<MonthlyCyclePorts["movements"]["create"]>[0]) => {
         writes++;
         records.push(input);
-        month.movements.push({ ...input, id: `movement-${writes}`, createdAt: instant, sourceSubcategoryId: input.sourceSubcategoryId ?? null, targetSubcategoryId: input.targetSubcategoryId ?? null, sourcePocketId: input.sourcePocketId ?? null, targetPocketId: input.targetPocketId ?? null });
+        month.movements.push({ ...input, cardPurchaseSplit: undefined, id: `movement-${writes}`, createdAt: instant, sourceSubcategoryId: input.sourceSubcategoryId ?? null, targetSubcategoryId: input.targetSubcategoryId ?? null, sourcePocketId: input.sourcePocketId ?? null, targetPocketId: input.targetPocketId ?? null });
       },
       findById: async (id: string) => month.movements.find((movement) => movement.id === id) ?? null,
       updateExpense: async (input: Parameters<MonthlyCyclePorts["movements"]["updateExpense"]>[0]) => {

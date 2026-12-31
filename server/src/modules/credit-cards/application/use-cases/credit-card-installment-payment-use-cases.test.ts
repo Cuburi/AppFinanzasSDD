@@ -21,6 +21,8 @@ type World = {
   links: string[];
   purchases: Array<{ id: string; ownerId: string; creditCardId: string; description: string; totalAmount: number; installmentCount: number; purchaseDate: string; installmentsPaidBefore: number; installments: Installment[] }>;
   movements: Array<InstallmentFundingRequest & { id: string }>;
+  /** Parts of a split card purchase deferred to the next month; `expenseId` is a card expense of `expenses`. */
+  splits: Array<{ id: string; expenseId: string; amount: number; status: "PENDING" | "APPLIED" | "POCKET" | "EXTERNAL"; resolutionMovementId: string | null; resolvedAt: string | null }>;
 };
 
 const installment = (id: string, number: number, amount: number, cutoffDate = CUTOFF, extra: Partial<Installment> = {}): Installment => ({
@@ -54,6 +56,7 @@ const buildWorld = (): World => ({
       installments: [installment("x-1", 1, 50), installment("x-2", 2, 50, "2027-01-06")] },
   ],
   movements: [],
+  splits: [],
 });
 
 const cardNames: Record<string, string> = { "card-1": "Visa", "card-2": "Master" };
@@ -94,6 +97,28 @@ const createHarness = (options: { failFundingAt?: number; fundingError?: Error }
       const purchase = world.purchases.find((candidate) => candidate.id === purchaseId && candidate.ownerId === ownerId);
       if (!purchase) return null;
       return { cardName: cardNames[purchase.creditCardId]!, purchase: structuredClone({ ...purchase, installments: purchase.installments }) };
+    },
+    async listPendingSplits(creditCardId, periodStart, periodEnd) {
+      return world.splits
+        .filter((split) => split.status === "PENDING")
+        .flatMap((split) => {
+          const expense = world.expenses.find((candidate) => candidate.id === split.expenseId)!;
+          return expense.creditCardId === creditCardId && expense.occurredAt >= periodStart && expense.occurredAt <= periodEnd
+            ? [{ splitId: split.id, movementId: expense.id, description: expense.description, amount: split.amount, occurredAt: expense.occurredAt }]
+            : [];
+        });
+    },
+    async resolveSplit({ splitId, source, paidAt }) {
+      const split = world.splits.find((candidate) => candidate.id === splitId)!;
+      fundingCalls += 1;
+      if (source.type === "POCKET") {
+        if (options.failFundingAt === fundingCalls) throw options.fundingError ?? new InstallmentFundingError(409, "Fondos insuficientes para este retiro del bolsillo.");
+        const id = `mov-${++sequence}`;
+        world.movements.push({ source, amount: split.amount, description: `Parte del mes siguiente · ${splitId}`, paidAt, id });
+        split.resolutionMovementId = id;
+      }
+      split.status = source.type;
+      split.resolvedAt = paidAt;
     },
     async fund(request) {
       fundingCalls += 1;
@@ -157,6 +182,7 @@ const MONTH: InstallmentPaymentSourceInput = { type: "CURRENT_MONTH", subcategor
 const POCKET: InstallmentPaymentSourceInput = { type: "POCKET", pocketId: "pocket-1" };
 const EXTERNAL: InstallmentPaymentSourceInput = { type: "EXTERNAL" };
 const ALL_INSTALLMENTS: RegisterItemPaymentInput["installments"] = [{ installmentId: "i-1", source: EXTERNAL }, { installmentId: "n-1", source: EXTERNAL }, { installmentId: "o-2", source: EXTERNAL }];
+const POCKET_SPLIT = { type: "POCKET", pocketId: "pocket-1" } as const;
 const INCOMPLETE_MESSAGE = "Las cuotas de este extracto se cobran completas: incluí todas las cuotas pendientes del corte.";
 const pay = (overrides: Partial<RegisterItemPaymentInput> = {}): RegisterItemPaymentInput => ({ paidAt: "2026-12-20", purchaseMovementIds: [], installments: [], ...overrides });
 
@@ -381,4 +407,76 @@ test("paying off lists the installments when the unpaid ones are not contiguous"
   await useCases.payOffInstallmentPurchase(OWNER, "ip-1", { paidAt: "2026-12-20", source: MONTH }, TODAY);
 
   assert.deepEqual(world().movements.map((movement) => [movement.amount, movement.description]), [[600_000, "Saldo de compra · Celular · Visa (cuotas 1, 3)"]]);
+});
+
+const SPLIT_BLOCK_MESSAGE = "Esta compra tiene una parte pendiente del mes siguiente: abrí el mes siguiente y resolvela, o cubrila desde un bolsillo o como plata externa al pagar el extracto.";
+const withSplits = (harness: ReturnType<typeof createHarness>, ...splits: Array<{ id: string; expenseId: string; amount?: number; status?: "PENDING" | "APPLIED" }>) => {
+  for (const split of splits) harness.world().splits.push({ id: split.id, expenseId: split.expenseId, amount: split.amount ?? 20_000, status: split.status ?? "PENDING", resolutionMovementId: null, resolvedAt: null });
+  return harness;
+};
+
+test("an item payment of a statement with a pending split part is refused with 409 and changes nothing (S6)", async () => {
+  for (const input of [pay({ purchaseMovementIds: ["m-1"], installments: ALL_INSTALLMENTS }), pay({ installments: ALL_INSTALLMENTS })]) {
+    const harness = withSplits(createHarness(), { id: "sp-1", expenseId: "m-1" });
+    const before = harness.snapshot();
+    await assert.rejects(
+      () => harness.useCases.registerStatementItemPayment(OWNER, "st-1", input, TODAY),
+      (error: unknown) => error instanceof CreditCardStatementPaymentError && error.statusCode === 409 && error.message === SPLIT_BLOCK_MESSAGE,
+    );
+    assert.deepEqual(harness.world(), before);
+  }
+});
+
+test("pending splits of other statements or already resolved ones do not block the payment", async () => {
+  const harness = withSplits(createHarness(), { id: "sp-prev", expenseId: "m-prev" }, { id: "sp-done", expenseId: "m-1", status: "APPLIED" }, { id: "sp-other", expenseId: "m-other-card" });
+
+  await harness.useCases.registerStatementItemPayment(OWNER, "st-1", pay({ purchaseMovementIds: ["m-1"], installments: ALL_INSTALLMENTS }), TODAY);
+
+  assert.deepEqual(harness.world().links, ["m-1"]);
+});
+
+test("an item payment resolves the pending parts from a pocket or as external in the same transaction (S8)", async () => {
+  const harness = withSplits(createHarness(), { id: "sp-1", expenseId: "m-1", amount: 40_000 }, { id: "sp-2", expenseId: "m-2", amount: 15_000 });
+
+  await harness.useCases.registerStatementItemPayment(
+    OWNER,
+    "st-1",
+    pay({ purchaseMovementIds: ["m-1", "m-2"], installments: ALL_INSTALLMENTS, pendingSplits: [{ splitId: "sp-1", source: POCKET_SPLIT }, { splitId: "sp-2", source: { type: "EXTERNAL" } }] }),
+    TODAY,
+  );
+
+  const world = harness.world();
+  assert.deepEqual(world.splits.map((split) => [split.id, split.status, split.resolutionMovementId !== null, split.resolvedAt]), [["sp-1", "POCKET", true, "2026-12-20"], ["sp-2", "EXTERNAL", false, "2026-12-20"]]);
+  assert.deepEqual(world.movements.map((movement) => [movement.source, movement.amount, movement.paidAt]), [[POCKET_SPLIT, 40_000, "2026-12-20"]]);
+  assert.deepEqual(world.links, ["m-1", "m-2"]);
+});
+
+test("an item payment that leaves a pending part unresolved, repeats one or names one that is not pending in the statement changes nothing", async () => {
+  const cases: Array<[string, RegisterItemPaymentInput, new (...args: never[]) => Error, number, string]> = [
+    ["partial resolution", pay({ purchaseMovementIds: ["m-1"], installments: ALL_INSTALLMENTS, pendingSplits: [{ splitId: "sp-1", source: EXTERNAL }] }), CreditCardStatementPaymentError, 409, SPLIT_BLOCK_MESSAGE],
+    ["unknown split", pay({ purchaseMovementIds: ["m-1"], installments: ALL_INSTALLMENTS, pendingSplits: [{ splitId: "sp-1", source: EXTERNAL }, { splitId: "sp-2", source: EXTERNAL }, { splitId: "nope", source: EXTERNAL }] }), CreditCardValidationError, 400, "La parte pendiente seleccionada no pertenece a este extracto o ya se resolvió."],
+    ["split of another statement", pay({ purchaseMovementIds: ["m-1"], installments: ALL_INSTALLMENTS, pendingSplits: [{ splitId: "sp-1", source: EXTERNAL }, { splitId: "sp-2", source: EXTERNAL }, { splitId: "sp-prev", source: EXTERNAL }] }), CreditCardValidationError, 400, "La parte pendiente seleccionada no pertenece a este extracto o ya se resolvió."],
+    ["repeated split", pay({ purchaseMovementIds: ["m-1"], installments: ALL_INSTALLMENTS, pendingSplits: [{ splitId: "sp-1", source: EXTERNAL }, { splitId: "sp-1", source: EXTERNAL }, { splitId: "sp-2", source: EXTERNAL }] }), CreditCardValidationError, 400, "Hay partes pendientes repetidas en el pago."],
+  ];
+  for (const [name, input, errorType, status, message] of cases) {
+    const harness = withSplits(createHarness(), { id: "sp-1", expenseId: "m-1" }, { id: "sp-2", expenseId: "m-2" }, { id: "sp-prev", expenseId: "m-prev" });
+    const before = harness.snapshot();
+    await assert.rejects(
+      () => harness.useCases.registerStatementItemPayment(OWNER, "st-1", input, TODAY),
+      (error: unknown) => error instanceof errorType && (error as unknown as { statusCode: number }).statusCode === status && (error as Error).message === message,
+      name,
+    );
+    assert.deepEqual(harness.world(), before, name);
+  }
+});
+
+test("a pocket failure while resolving a pending part undoes the payment, the installments and the other resolutions", async () => {
+  const harness = withSplits(createHarness({ failFundingAt: 2, fundingError: new InstallmentFundingError(409, "Fondos insuficientes para este retiro del bolsillo.") }), { id: "sp-1", expenseId: "m-1" }, { id: "sp-2", expenseId: "m-2" });
+  const before = harness.snapshot();
+
+  await assert.rejects(
+    () => harness.useCases.registerStatementItemPayment(OWNER, "st-1", pay({ purchaseMovementIds: ["m-1", "m-2"], installments: ALL_INSTALLMENTS, pendingSplits: [{ splitId: "sp-1", source: EXTERNAL }, { splitId: "sp-2", source: POCKET_SPLIT }] }), TODAY),
+    (error: unknown) => error instanceof InstallmentFundingError && error.statusCode === 409,
+  );
+  assert.deepEqual(harness.world(), before);
 });

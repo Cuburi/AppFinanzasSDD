@@ -1,6 +1,7 @@
 import { parseCloseMonthInput, type CloseMonthInput } from "../../dto/closure.dto.js";
 import type { ClosureReviewView, MonthView } from "../../dto/index.js";
-import { mapMonth } from "../../mappers/monthly-cycle-mappers.js";
+import { mapMonth, mapPendingSplits } from "../../mappers/monthly-cycle-mappers.js";
+import { CARD_PURCHASE_SPLIT_PENDING_CLOSURE_MESSAGE } from "../../shared/card-purchase-split.js";
 import { calculateMonthBalances } from "../../balance-calculator.js";
 import { listMonthSubcategories, lockMutableMonthForMutation } from "../../shared/month-queries.js";
 import { decimalToNumber, isZero } from "../../shared/money.js";
@@ -34,11 +35,12 @@ export const buildClosureReview = (month: MonthRecord): ClosureReviewView => {
     availableMoney: balances.availableMoney,
     availableMoneyBlocker: isZero(balances.availableMoney) ? null : balances.availableMoney > 0 ? "SURPLUS" : "DEFICIT",
     requiresDisposition: balances.availableMoney > 0 && !isZero(balances.availableMoney),
+    ...(balances.pendingSplitsAmount > 0 ? { pendingSplits: mapPendingSplits(month), pendingSplitsAmount: balances.pendingSplitsAmount, pendingSplitsBlocker: CARD_PURCHASE_SPLIT_PENDING_CLOSURE_MESSAGE } : {}),
     requiresAcknowledgement,
     warningsKey: requiresAcknowledgement ? [...pendingDeficits.map(item => `${item.subcategoryId}:${toCents(item.amount)}`).sort(), `shortfall:${toCents(Math.max(0, -balances.availableMoney))}`].join("|") : null,
     shortfallAmount: balances.availableMoney < 0 ? Number((-balances.availableMoney).toFixed(2)) : 0,
     closureAllocation: mapMonth(month).closureAllocation ?? null,
-    canClose: month.status === MonthStatus.ACTIVE && !requiresAcknowledgement && isZero(balances.availableMoney),
+    canClose: month.status === MonthStatus.ACTIVE && !requiresAcknowledgement && isZero(balances.availableMoney) && balances.pendingSplitsAmount === 0,
   };
 };
 const toCents = (amount: number) => Math.round(amount * 100);
@@ -73,6 +75,7 @@ export const createClosureUseCases = (ports: MonthlyCyclePorts): ClosureUseCases
             (!allocation && (!stored || stored.availableMoney === 0))) return existingMonth;
         throw new DomainError(409, "El mes ya se cerró con una distribución diferente.");
       }
+      if (review.pendingSplitsBlocker) throw new DomainError(409, review.pendingSplitsBlocker);
       if (review.requiresAcknowledgement && !allocation?.acknowledgedWarningsKey) {
         throw new DomainError(409, "Debe confirmar que entiende los avisos antes de cerrar el mes.");
       }

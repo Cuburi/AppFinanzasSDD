@@ -7,6 +7,7 @@ import { createCreditCardsRouter, type CreditCardOwnerProvider } from "./http/cr
 import { createInstallmentPaymentPrismaUnitOfWork } from "./infrastructure/prisma/credit-card-installment-payment-prisma-adapter.js";
 import { createCreditCardInstallmentPrismaRepository } from "./infrastructure/prisma/credit-card-installment-prisma-repository.js";
 import { createCreditCardMovementSummaryPrismaAdapter } from "./infrastructure/prisma/credit-card-movement-summary-prisma-adapter.js";
+import { createCreditCardPurchaseSplitPrismaAdapter } from "./infrastructure/prisma/credit-card-purchase-split-prisma-adapter.js";
 import { createCreditCardPrismaRepository } from "./infrastructure/prisma/credit-card-prisma-repository.js";
 import { createCreditCardStatementPrismaRepository } from "./infrastructure/prisma/credit-card-statement-prisma-repository.js";
 
@@ -18,10 +19,11 @@ export const createCreditCardsModule = (db: PrismaCreditCardsModuleDb = prisma, 
   const creditCards = createCreditCardPrismaRepository(db as unknown as Parameters<typeof createCreditCardPrismaRepository>[0]);
   const movementSummary = createCreditCardMovementSummaryPrismaAdapter(db as unknown as Parameters<typeof createCreditCardMovementSummaryPrismaAdapter>[0]);
   const statements = createCreditCardStatementPrismaRepository(db);
+  const purchaseSplits = createCreditCardPurchaseSplitPrismaAdapter(db);
   const installments = createCreditCardInstallmentPrismaRepository(db);
   const unitOfWork = createInstallmentPaymentPrismaUnitOfWork(db as unknown as Parameters<typeof createInstallmentPaymentPrismaUnitOfWork>[0]);
   const service = {
-    ...createCreditCardUseCases({ creditCards, movementSummary, statements, installments }),
+    ...createCreditCardUseCases({ creditCards, movementSummary, statements, installments, purchaseSplits }),
     ...createCreditCardInstallmentUseCases({ creditCards, installments }),
     ...createCreditCardInstallmentPaymentUseCases({ statements, installments, unitOfWork }),
   };
