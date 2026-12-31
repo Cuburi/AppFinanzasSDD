@@ -1,4 +1,5 @@
 import { MovementType, PaymentMethod } from "./application/monthly-cycle-types.js";
+import { currentMonthExpenseAmount, type CardPurchaseSplitAmount } from "./shared/card-purchase-split.js";
 import { decimalToNumber, roundMoney, type MonthlyCycleMoney } from "./shared/money.js";
 
 type MonthShape = {
@@ -12,6 +13,8 @@ type MonthShape = {
       plannedAmount: MonthlyCycleMoney;
     }>;
   }>;
+  /** Pending parts of last month's split purchases: Disponible already has them deducted (S6). */
+  pendingCardPurchaseSplits?: Array<{ nextMonthAmount: MonthlyCycleMoney }>;
   movements: Array<{
     type: MovementType;
     paymentMethod?: PaymentMethod | null;
@@ -20,6 +23,8 @@ type MonthShape = {
     targetSubcategoryId: string | null;
     sourcePocketId: string | null;
     targetPocketId: string | null;
+    /** Part of a split card purchase deferred to the next month; the purchase month does not count it. */
+    cardPurchaseSplit?: CardPurchaseSplitAmount | null;
   }>;
 };
 
@@ -36,7 +41,7 @@ export const calculateMonthBalances = (month: MonthShape) => {
   }
 
   for (const movement of month.movements) {
-    const amount = decimalToNumber(movement.amount);
+    const amount = movement.type === MovementType.EXPENSE ? currentMonthExpenseAmount(movement) : decimalToNumber(movement.amount);
 
     switch (movement.type) {
       case MovementType.EXPENSE:
@@ -103,10 +108,13 @@ export const calculateMonthBalances = (month: MonthShape) => {
     }
   }
 
+  const pendingSplitsAmount = roundMoney((month.pendingCardPurchaseSplits ?? []).reduce((total, split) => total + decimalToNumber(split.nextMonthAmount), 0));
+
   return {
     subcategoryBalances,
     pocketBalances,
     monthlyIncomeTotal,
-    availableMoney: roundMoney(decimalToNumber(month.openingBalance ?? { toString: () => "0" }) + monthlyIncomeTotal - monthOutflows),
+    pendingSplitsAmount,
+    availableMoney: roundMoney(decimalToNumber(month.openingBalance ?? { toString: () => "0" }) + monthlyIncomeTotal - monthOutflows - pendingSplitsAmount),
   };
 };

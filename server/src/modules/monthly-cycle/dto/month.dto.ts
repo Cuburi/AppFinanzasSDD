@@ -20,6 +20,21 @@ export type MonthCategoryView = {
   subcategories: MonthSubcategoryView[];
 };
 
+/** Part of a card purchase of the previous month that this month must still resolve (S6). */
+export type PendingCardPurchaseSplitView = {
+  id: string;
+  movementId: string;
+  description: string | null;
+  purchaseAmount: number;
+  /** The part this month owes. */
+  amount: number;
+  purchaseDate: string;
+  creditCardId: string | null;
+  creditCardName: string | null;
+  /** Month subcategory mapped from the template subcategory chosen at registration; null when none matches (the user picks one). */
+  subcategory: { id: string; name: string } | null;
+};
+
 export type MonthView = {
   id: string;
   year: number;
@@ -29,7 +44,11 @@ export type MonthView = {
   closedAt: string | null;
   incomes: MonthlyIncomeView[];
   monthlyIncomeTotal: number;
+  /** Already has `pendingSplitsAmount` deducted. */
   availableMoney: number;
+  /** Only present while parts of last month's split purchases are pending. */
+  pendingSplits?: PendingCardPurchaseSplitView[];
+  pendingSplitsAmount?: number;
   openingBalance?: number;
   openingSourceMonthId?: string | null;
   closureAllocation?: ClosureAllocationView | null;

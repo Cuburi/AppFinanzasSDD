@@ -17,6 +17,8 @@ import {
   type UpdateMonthCategoryInput,
   type UpdateMonthSubcategoryInput,
   type UpdateMonthlyIncomeInput,
+  parseApplyCardPurchaseSplitInput,
+  parsePayCardPurchaseSplitFromPocketInput,
   parseCreateMonthlyIncomeInput,
   parseCloseMonthInput,
   parseCreateMonthCategoryInput,
@@ -49,9 +51,21 @@ import type { ReportsUseCases } from "./application/use-cases/reports-use-cases.
 import type { ExpenseHistoryUseCases } from "./application/use-cases/expense-history-use-cases.js";
 import type { MonthStructureUseCases } from "./application/use-cases/month-structure-use-cases.js";
 import type { LedgerUseCases } from "./application/use-cases/ledger-use-cases.js";
-import { DomainError, SemanticError } from "./shared/service-errors.js";
+import type { CardPurchaseSplitUseCases } from "./application/use-cases/card-purchase-split-use-cases.js";
+import { CardPurchaseSplitRuleError, DomainError, SemanticError } from "./shared/service-errors.js";
 
 const isDomainError = (error: unknown): error is DomainError => error instanceof DomainError;
+
+/** An answer that is sent but not stored for the Idempotency-Key (thrown out of `runIdempotentCreate`, which releases the key). */
+class UnstoredAnswer extends Error {
+  constructor(
+    public readonly statusCode: number,
+    public readonly body: { code?: string; message: string },
+  ) {
+    super(body.message);
+    this.name = "UnstoredAnswer";
+  }
+}
 
 const readMessage = (error: unknown) => (error instanceof Error ? error.message : "Error inesperado.");
 
@@ -65,8 +79,9 @@ export type LifecycleRouteService = Pick<LifecycleUseCases, "openMonth" | "getAc
 export type MovementRouteService = MovementUseCases;
 export type MonthStructureRouteService = MonthStructureUseCases;
 export type LedgerRouteService = LedgerUseCases;
+export type CardPurchaseSplitRouteService = CardPurchaseSplitUseCases;
 
-export type MonthlyCycleRouteService = TemplateRouteService & IncomeRouteService & CashRouteService & ClosureRouteService & ReportsRouteService & ExpenseHistoryRouteService & LifecycleRouteService & MovementRouteService & MonthStructureRouteService & LedgerRouteService;
+export type MonthlyCycleRouteService = TemplateRouteService & IncomeRouteService & CashRouteService & ClosureRouteService & ReportsRouteService & ExpenseHistoryRouteService & LifecycleRouteService & MovementRouteService & MonthStructureRouteService & LedgerRouteService & CardPurchaseSplitRouteService;
 
 type CreateMonthlyCycleRouterOptions = {
   idempotencyStore?: IdempotencyStore;
@@ -78,6 +93,35 @@ export const createMonthlyCycleRouter = (routeService: Partial<MonthlyCycleRoute
 
   const runCreate = async (request: Request, scope: string, execute: () => Promise<StoredIdempotencyResponse>) =>
     runIdempotentCreate({ request, scope, store: options.idempotencyStore, execute });
+
+  /**
+   * Resolving a pending split part is a financial create. Only definitive answers are stored for the Idempotency-Key: success,
+   * request validation and the split's own rules. Funding and month-state errors (pocket funds, closed month) depend on state the
+   * user can change, so they are answered but released, and a retry with the same key runs again.
+   */
+  const runSplitResolution = async <T>(request: Request, scope: string, parse: () => T, execute: (input: T) => Promise<MonthView>): Promise<StoredIdempotencyResponse> => {
+    try {
+      return await runCreate(request, scope, async () => {
+        let input: T;
+        try {
+          input = parse();
+        } catch (error) {
+          return { statusCode: 400, body: { message: readMessage(error) } };
+        }
+        try {
+          return { statusCode: 201, body: await execute(input) };
+        } catch (error) {
+          if (error instanceof CardPurchaseSplitRuleError) return { statusCode: error.statusCode, body: { message: error.message } };
+          if (isDomainError(error)) throw new UnstoredAnswer(error.statusCode, error instanceof SemanticError ? { code: error.code, message: error.message } : { message: error.message });
+          throw error; // unexpected: the key is released so a retry runs again
+        }
+      });
+    } catch (error) {
+      if (error instanceof UnstoredAnswer) return { statusCode: error.statusCode, body: error.body };
+      console.error(`[monthly-cycle] ${scope} failed`, error);
+      return { statusCode: 500, body: { message: "No se pudo resolver la parte pendiente. Intentá de nuevo." } };
+    }
+  };
 
   router.get("/template", async (_request, response) => {
     const template = await service.getTemplate();
@@ -416,6 +460,18 @@ export const createMonthlyCycleRouter = (routeService: Partial<MonthlyCycleRoute
         return { statusCode: 400, body: { message: readMessage(error) } };
       }
     });
+    response.status(result.statusCode).json(result.body);
+  });
+
+  router.post("/months/:id/card-purchase-splits/:splitId/apply", async (request, response) => {
+    const result = await runSplitResolution(request, "POST /api/months/:id/card-purchase-splits/:splitId/apply",
+      () => parseApplyCardPurchaseSplitInput(request.params.id, request.params.splitId, request.body), (input) => service.applyCardPurchaseSplit(input));
+    response.status(result.statusCode).json(result.body);
+  });
+
+  router.post("/months/:id/card-purchase-splits/:splitId/pocket", async (request, response) => {
+    const result = await runSplitResolution(request, "POST /api/months/:id/card-purchase-splits/:splitId/pocket",
+      () => parsePayCardPurchaseSplitFromPocketInput(request.params.id, request.params.splitId, request.body), (input) => service.payCardPurchaseSplitFromPocket(input));
     response.status(result.statusCode).json(result.body);
   });
 

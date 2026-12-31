@@ -4,7 +4,7 @@ import { Button, FeedbackBanner, MoneyInput } from "../../../components/ui";
 import { api } from "../../../lib/api";
 import { formatBusinessDate } from "../../../lib/businessDate";
 import { formatCop } from "../../../lib/money";
-import type { CreditCardStoredStatementView, InstallmentPaymentSourceType, InstallmentPurchaseView } from "../../../types";
+import type { CreditCardStoredStatementView, InstallmentPaymentSourceType, InstallmentPurchaseView, PendingSplitPaymentSource } from "../../../types";
 import { emptySourceDraft, errorMessage, installmentLabel, monthName, newIdempotencyKey, pluralize, purchasesRemaining, todayInBogota, unpaidInstallments, unpaidPurchases, type SourceDraft } from "../model";
 import { computeEffects, isBlocked, type PlanEffects, type PlanItem } from "../paymentPlan";
 import type { SourceOptions } from "../useSourceOptions";
@@ -30,6 +30,23 @@ const payoffLabel = (purchase: InstallmentPurchaseView) => {
   const count = purchase.installmentCount;
   return purchase.remainingCount === 1 ? `Cuota ${from} de ${count}` : `Cuotas ${from} a ${count} de ${count} (${purchase.remainingCount} cuotas)`;
 };
+
+/** A pending next-month part of a card purchase as an item that needs a funding source. */
+const planItemOfSplit = (split: { splitId: string; description: string | null; amount: number }): PlanItem => {
+  const description = split.description ?? "Compra sin descripción";
+  return {
+    id: split.splitId,
+    subject: `Parte del mes siguiente · ${description}`,
+    description,
+    detail: "Parte del mes siguiente",
+    amount: split.amount,
+    need: "esta parte",
+    tag: `Parte del mes siguiente · ${description}`,
+    plural: false,
+  };
+};
+
+const splitSourceTypes: InstallmentPaymentSourceType[] = ["POCKET", "EXTERNAL"];
 
 /** The installments of a statement, or everything left of a purchase, as items that need a funding source. */
 const planItemsOf = (target: PaymentTarget): PlanItem[] => {
@@ -85,6 +102,9 @@ export const PaymentDrawer = ({
   const amountBased = statement !== null && statement.purchases === undefined;
   const items = amountBased ? [] : planItemsOf(target);
   const purchases = statement && !amountBased ? unpaidPurchases(statement) : [];
+  // S8: pending next-month parts of the statement's purchases; each needs a pocket or external source in the same payment.
+  const splitItems: PlanItem[] = statement && !amountBased ? (statement.pendingSplits ?? []).map(planItemOfSplit) : [];
+  const allItems = [...items, ...splitItems];
 
   const [stepId, setStepId] = useState<StepId>("items");
   const [partial, setPartial] = useState(false);
@@ -104,14 +124,14 @@ export const PaymentDrawer = ({
     apply();
   };
 
-  const needsSources = items.length > 0;
+  const needsSources = allItems.length > 0;
   const { ensure } = options;
   useEffect(() => {
     if (needsSources && (stepId === "sources" || stepId === "confirm")) ensure();
   }, [ensure, needsSources, stepId]);
 
   const today = todayInBogota();
-  const plan: PlanEffects = computeEffects(items, drafts, options);
+  const plan: PlanEffects = computeEffects(allItems, drafts, options);
   const selectedPurchases = purchases.filter((entry) => purchaseIds.includes(entry.id));
   const purchasesTotal = selectedPurchases.reduce((sum, entry) => sum + entry.amount, 0);
   const itemsTotal = items.reduce((sum, item) => sum + item.amount, 0);
@@ -119,7 +139,7 @@ export const PaymentDrawer = ({
   const amountMax = statement && amountBased ? purchasesRemaining(statement) : 0;
   const amountValid = Number.isFinite(amountValue) && amountValue > 0 && amountValue <= amountMax;
   const total = amountBased ? (amountValid ? amountValue : 0) : purchasesTotal + itemsTotal;
-  const blocked = isBlocked(items, plan);
+  const blocked = isBlocked(allItems, plan);
   const dateError = paidAt === "" ? "Poné la fecha del pago." : paidAt > today ? "La fecha del pago no puede ser futura." : null;
 
   const stepList: DrawerStep[] = [
@@ -148,7 +168,7 @@ export const PaymentDrawer = ({
     const moves: string[] = [];
     const progress: string[] = [];
     if (selectedPurchases.length > 0) moves.push(`Compras del extracto ${formatCop(purchasesTotal)} marcadas como pagadas · no cambian tu mes (ya estaban descontadas)`);
-    for (const item of items) {
+    for (const item of allItems) {
       const effect = plan.effects[item.id];
       if (effect?.type === "CURRENT_MONTH") moves.push(`Gasto en ${effect.subcategory.name} ${formatCop(item.amount)} · ${item.tag}`);
       else if (effect?.type === "POCKET") moves.push(`Retiro de bolsillo ${effect.pocket.name} ${formatCop(item.amount)} · ${item.tag}`);
@@ -183,7 +203,13 @@ export const PaymentDrawer = ({
         // Every unpaid installment of the statement is always part of the payment (S9, L19).
         await api.registerCreditCardItemPayment(
           statement.id,
-          { paidAt, purchaseMovementIds: selectedPurchases.map((entry) => entry.id), installments: items.map((item) => ({ installmentId: item.id, source: plan.sources[item.id]! })) },
+          {
+            paidAt,
+            purchaseMovementIds: selectedPurchases.map((entry) => entry.id),
+            installments: items.map((item) => ({ installmentId: item.id, source: plan.sources[item.id]! })),
+            // Every pending split of the statement must be covered by this payment.
+            ...(splitItems.length > 0 ? { pendingSplits: splitItems.map((item) => ({ splitId: item.id, source: plan.sources[item.id] as PendingSplitPaymentSource })) } : {}),
+          },
           request,
         );
       }
@@ -204,7 +230,13 @@ export const PaymentDrawer = ({
   };
 
   const missingCount = items.filter((item) => item.id in plan.missing).length;
-  const sourceStatus = Object.keys(plan.problems).length > 0 ? "Corregí el bolsillo para seguir" : missingCount > 0 ? `Falta elegir la fuente de ${missingCount} ${pluralize(missingCount, "cuota", "cuotas")}` : purchase ? "La fuente está lista" : "Todas las cuotas tienen fuente";
+  const missingSplits = splitItems.filter((item) => item.id in plan.missing).length;
+  const missingParts = [
+    ...(missingCount > 0 ? [`${missingCount} ${pluralize(missingCount, "cuota", "cuotas")}`] : []),
+    ...(missingSplits > 0 ? [`${missingSplits} ${pluralize(missingSplits, "parte del mes siguiente", "partes del mes siguiente")}`] : []),
+  ];
+  const sourceStatus = Object.keys(plan.problems).length > 0 ? "Corregí el bolsillo para seguir" : missingParts.length > 0 ? `Falta elegir la fuente de ${missingParts.join(" y ")}` : purchase ? "La fuente está lista" : splitItems.length > 0 ? "Todas las fuentes están listas" : "Todas las cuotas tienen fuente";
+  const splitsTotal = splitItems.reduce((sum, item) => sum + item.amount, 0);
   const monthUnavailable = options.status === "ready" && !options.hasActiveMonth;
   const afterPayment = statement ? statement.remainingAmount - total : 0;
 
@@ -245,6 +277,10 @@ export const PaymentDrawer = ({
       );
     } else if (statement) {
       body = (
+        <>
+        {splitItems.length > 0 ? (
+          <p className="credit-card-note credit-card-note-warning">{`Este extracto tiene ${splitItems.length === 1 ? "una compra con parte pendiente" : `${splitItems.length} compras con parte pendiente`} del mes siguiente: ${formatCop(splitsTotal)}. La cubrís en el siguiente paso.`}</p>
+        ) : null}
         <StatementItemsStep
           disabled={saving}
           onPartialChange={(next) =>
@@ -259,6 +295,7 @@ export const PaymentDrawer = ({
           statement={statement}
           total={total}
         />
+        </>
       );
     }
     actions = (
@@ -316,6 +353,38 @@ export const PaymentDrawer = ({
             />
           </section>
         ))}
+        {splitItems.length > 0 ? (
+          <section aria-label="Partes pendientes del mes siguiente" className="stack-sm">
+            <div className="credit-card-group-heading">
+              <h3>Partes pendientes del mes siguiente</h3>
+              <span>{formatCop(splitsTotal)}</span>
+            </div>
+            <p className="credit-card-hint">Estas compras se repartieron entre este mes y el siguiente, y esa parte todavía no se resolvió. Cubrilas desde un bolsillo o como plata externa (fuera de la app) para poder pagar el extracto; no suman al total del pago.</p>
+            {splitItems.map((item) => (
+              <section aria-label={item.subject} className="credit-card-panel credit-card-panel-pad stack-sm" key={item.id}>
+                <div className="credit-card-sumline">
+                  <span className="credit-card-row-text">
+                    <strong>{item.description}</strong>
+                    <small>{item.detail}</small>
+                  </span>
+                  <strong className="credit-card-amount">{formatCop(item.amount)}</strong>
+                </div>
+                <PaymentSourceFields
+                  disabled={saving}
+                  draft={drafts[item.id] ?? emptySourceDraft()}
+                  effect={plan.effects[item.id]}
+                  item={item}
+                  missing={plan.missing[item.id]}
+                  onChange={(next) => updateDrafts([item.id], next)}
+                  options={options}
+                  problem={plan.problems[item.id]}
+                  sourceTypes={splitSourceTypes}
+                  warning={plan.warnings[item.id]}
+                />
+              </section>
+            ))}
+          </section>
+        ) : null}
       </>
     );
     actions = (
@@ -326,7 +395,7 @@ export const PaymentDrawer = ({
       </>
     );
   } else if (stepId === "confirm") {
-    const byType = (type: InstallmentPaymentSourceType) => items.filter((item) => plan.effects[item.id]?.type === type);
+    const byType = (type: InstallmentPaymentSourceType) => allItems.filter((item) => plan.effects[item.id]?.type === type);
     body = (
       <>
         {error ? <FeedbackBanner tone="error">{error}</FeedbackBanner> : null}
@@ -375,6 +444,7 @@ export const PaymentDrawer = ({
             <strong className="credit-card-total-amount">{formatCop(total)}</strong>
           </li>
         </ul>
+        {splitItems.length > 0 ? <p className="credit-card-hint">{`Las partes del mes siguiente (${formatCop(splitsTotal)}) no suman al total: se resuelven con la fuente elegida en este mismo pago.`}</p> : null}
         <div className="field">
           <label htmlFor="payment-date">Fecha del pago</label>
           <input

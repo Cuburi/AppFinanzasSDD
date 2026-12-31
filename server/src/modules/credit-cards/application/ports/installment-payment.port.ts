@@ -1,4 +1,5 @@
-import type { InstallmentPaymentSourceInput } from "../../shared/types.js";
+import type { InstallmentPaymentSourceInput, PendingSplitResolutionSource } from "../../shared/types.js";
+import type { PendingPurchaseSplit } from "./credit-card-purchase-split.port.js";
 import type { StoredCreditCardInstallmentLine, StoredCreditCardInstallmentPurchase } from "./credit-card-installment-repository.port.js";
 import type { StoredCreditCardStatement, StoredStatementPurchase } from "./credit-card-statement-repository.port.js";
 
@@ -38,6 +39,10 @@ export type InstallmentPaymentTransaction = {
   lockStatementInstallments(ownerId: string, creditCardId: string, cutoffDate: string): Promise<PayableInstallment[]>;
   /** Locks the purchase and all its installments; null when it does not exist for the owner. */
   lockInstallmentPurchase(ownerId: string, purchaseId: string): Promise<LockedInstallmentPurchase | null>;
+  /** PENDING split parts of the card expenses dated inside the statement period (read inside the transaction). */
+  listPendingSplits(creditCardId: string, periodStart: string, periodEnd: string): Promise<PendingPurchaseSplit[]>;
+  /** Resolves a pending split part from a pocket (a withdrawal through the monthly-cycle rules) or as external (no movement). */
+  resolveSplit(request: { splitId: string; source: PendingSplitResolutionSource; paidAt: string }): Promise<void>;
   /** Creates the monthly-cycle movement for the request and returns its id. */
   fund(request: InstallmentFundingRequest): Promise<string>;
   markInstallmentsPaid(marks: InstallmentPaymentMark[]): Promise<void>;

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { Link, useInRouterContext } from "react-router-dom";
 
 import { Button, Card, MoneyInput, StatusPill } from "../../../components/ui";
 import { formatCop } from "../../../lib/money";
@@ -25,6 +26,9 @@ export function GuidedClosure({ month, review, pending, onClose, children }: Pro
   const [acknowledged, setAcknowledged] = useState(false);
   useEffect(() => { setAcknowledged(false); setStep(1); setMode("carry"); setCarry(""); setExcluded(""); }, [review]);
   const negative = review.availableMoney < 0;
+  const inRouter = useInRouterContext();
+  const pendingSplitsBlocker = review.pendingSplitsBlocker || null;
+  const pendingSplits = review.pendingSplits ?? [];
   const [mode, setMode] = useState("carry");
   const [carry, setCarry] = useState("");
   const [excluded, setExcluded] = useState("");
@@ -40,6 +44,7 @@ export function GuidedClosure({ month, review, pending, onClose, children }: Pro
     && carryCents + excludedCents === total;
   const ready = month.status === "ACTIVE"
     && review.status === "ACTIVE"
+    && !pendingSplitsBlocker
     && total !== null
     && (!review.requiresAcknowledgement || acknowledged);
 
@@ -122,7 +127,21 @@ export function GuidedClosure({ month, review, pending, onClose, children }: Pro
         {review.requiresAcknowledgement ? (
           <label><input type="checkbox" checked={acknowledged} disabled={pending}
             onChange={event => setAcknowledged(event.target.checked)} />Entiendo, cerrar igual</label>
-        ) : <StatusPill tone="success">Cierre listo para revisar</StatusPill>}
+        ) : pendingSplitsBlocker ? null : <StatusPill tone="success">Cierre listo para revisar</StatusPill>}
+        {pendingSplitsBlocker ? (
+          <Card aria-label="Partes pendientes de compras con tarjeta" className="month-closure-blocker" tone="danger">
+            <p className="month-closure-blocker-message">{pendingSplitsBlocker}</p>
+            <p>{`${pendingSplits.length} ${pendingSplits.length === 1 ? "parte pendiente" : "partes pendientes"} · ${formatCop(review.pendingSplitsAmount ?? pendingSplits.reduce((sum, split) => sum + split.amount, 0))}`}</p>
+            {pendingSplits.length > 0 ? (
+              <ul className="month-closure-blocker-list">
+                {pendingSplits.map(split => <li key={split.id}>{`${split.description ?? "Compra sin descripción"} · ${formatCop(split.amount)}${split.creditCardName ? ` · ${split.creditCardName}` : ""}`}</li>)}
+              </ul>
+            ) : null}
+            {inRouter
+              ? <Link className="button secondary" to="/active-month">Resolver partes pendientes</Link>
+              : <a className="button secondary" href="/active-month">Resolver partes pendientes</a>}
+          </Card>
+        ) : null}
         {children}
         <div className="month-closure-actions">
           <Button disabled={pending || !ready} onClick={() => go(negative ? 3 : 2)}>{negative ? "Revisar cierre →" : "Elegir destino →"}</Button>

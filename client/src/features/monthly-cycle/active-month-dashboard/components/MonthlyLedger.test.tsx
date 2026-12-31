@@ -232,4 +232,14 @@ describe("MonthlyLedger", () => {
     await user.click(retry);
     expect(onRetry).toHaveBeenCalledOnce();
   });
+  it("shows the card name on card expenses and nothing on the other rows (S14)", () => {
+    const card = entry("expense-card", "NON_CASH_EXPENSE", { metadata: { description: "TV", paymentMethod: "NON_CASH", isSystemEvent: false, creditCardName: "Visa Bancolombia" } });
+    const cash = entry("expense-cash", "CASH_EXPENSE", { metadata: { description: "Pan", paymentMethod: "CASH", isSystemEvent: false, creditCardName: null } });
+    const old = entry("expense-old", "CASH_EXPENSE", { metadata: { description: "Leche", paymentMethod: "CASH", isSystemEvent: false } });
+    render(<MonthlyLedger days={[{ key: "2026-08-02", items: [{ kind: "entry", entry: card }, { kind: "entry", entry: cash }, { kind: "entry", entry: old }] }]} status="ready" />);
+
+    expect(screen.getAllByText("Visa Bancolombia")).toHaveLength(1);
+    expect(within(document.querySelector('[data-entry-key="expense-card"]') as HTMLElement).getByText("Visa Bancolombia").textContent).toBe("💳 Visa Bancolombia");
+    expect(document.querySelectorAll(".monthly-ledger-card")).toHaveLength(1);
+  });
 });

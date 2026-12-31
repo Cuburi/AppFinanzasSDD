@@ -249,6 +249,7 @@ const createDbStub = ({
       },
     },
     creditCardStatementPaymentPurchase: { async count() { return 0; } },
+    cardPurchaseSplit: { async findMany() { return []; }, async count() { return 0; } },
     creditCardInstallment: { async count() { return 0; } },
     movement: {
       async findUnique(args: { where: { id: string } }) {

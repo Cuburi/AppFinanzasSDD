@@ -6,7 +6,7 @@ import { preparePocketWithdrawal, withdrawFromPocketInTransaction } from "../app
 import { DomainError } from "../shared/service-errors.js";
 import { recordExpenseInTransaction } from "./movement-service.js";
 
-export type FundingSource = { type: "CURRENT_MONTH"; subcategoryId: string } | { type: "POCKET"; pocketId: string };
+export type FundingSource = { type: "CURRENT_MONTH"; subcategoryId: string | null } | { type: "POCKET"; pocketId: string };
 
 export type FundingRequest = {
   source: FundingSource;

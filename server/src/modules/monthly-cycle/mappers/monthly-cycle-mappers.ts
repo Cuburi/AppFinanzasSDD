@@ -1,7 +1,8 @@
 import { PaymentMethod } from "../application/monthly-cycle-types.js";
 
-import type { CashSummaryView, ExpenseHistoryView, MonthView, TemplateView } from "../dto/index.js";
+import type { CashSummaryView, ExpenseHistoryView, ExpenseSplitView, MonthView, PendingCardPurchaseSplitView, TemplateView } from "../dto/index.js";
 import { calculateMonthBalances } from "../balance-calculator.js";
+import { currentMonthExpenseAmount, isFundedAtRegistration } from "../shared/card-purchase-split.js";
 import { calculateCashBalance } from "../shared/cash-ledger.js";
 import { decimalToNumber } from "../shared/money.js";
 import type { MonthRecord, TemplateCategoryRecord } from "../shared/service-types.js";
@@ -23,6 +24,26 @@ export const mapTemplate = (categories: TemplateCategoryRecord[]): TemplateView 
     })),
   })),
 });
+
+/** Pending parts with the month subcategory mapped through the template subcategory chosen at registration (S3). */
+export const mapPendingSplits = (month: MonthRecord): PendingCardPurchaseSplitView[] =>
+  (month.pendingCardPurchaseSplits ?? []).map((split) => {
+    const subcategory = split.nextTemplateSubcategoryId
+      ? month.categories.flatMap((category) => category.subcategories).find((candidate) => candidate.templateSubcategoryId === split.nextTemplateSubcategoryId)
+      : undefined;
+
+    return {
+      id: split.id,
+      movementId: split.movementId,
+      description: split.movement.description,
+      purchaseAmount: decimalToNumber(split.movement.amount),
+      amount: decimalToNumber(split.nextMonthAmount),
+      purchaseDate: businessDateFromPrisma(split.movement.occurredAt),
+      creditCardId: split.movement.creditCardId,
+      creditCardName: split.movement.creditCard?.name ?? null,
+      subcategory: subcategory ? { id: subcategory.id, name: subcategory.name } : null,
+    };
+  });
 
 export const mapMonth = (month: MonthRecord): MonthView => {
   const balances = calculateMonthBalances(month);
@@ -47,6 +68,7 @@ export const mapMonth = (month: MonthRecord): MonthView => {
     })),
     monthlyIncomeTotal: balances.monthlyIncomeTotal,
     availableMoney: balances.availableMoney,
+    ...(balances.pendingSplitsAmount > 0 ? { pendingSplits: mapPendingSplits(month), pendingSplitsAmount: balances.pendingSplitsAmount } : {}),
     openingBalance: month.openingBalance ? decimalToNumber(month.openingBalance) : 0,
     openingSourceMonthId: month.openingSourceMonthId ?? null,
     closureAllocation: month.closureCarryAmount != null && month.closureExcludedAmount != null
@@ -78,6 +100,24 @@ export const mapMonth = (month: MonthRecord): MonthView => {
 
 type MovementHistoryRecord = MonthRecord["movements"][number];
 
+const mapExpenseSplit = (movement: MovementHistoryRecord): { split?: ExpenseSplitView } => {
+  const split = movement.cardPurchaseSplit;
+  if (!split) return {};
+
+  return {
+    split: {
+      id: split.id,
+      currentMonthAmount: currentMonthExpenseAmount(movement),
+      nextMonthAmount: decimalToNumber(split.nextMonthAmount),
+      nextSubcategory: split.nextTemplateSubcategory ? { id: split.nextTemplateSubcategory.id, name: split.nextTemplateSubcategory.name } : null,
+      status: split.status,
+      ...(isFundedAtRegistration(movement)
+        ? { funding: split.status === "POCKET" ? { type: "POCKET" as const, pocketId: split.resolutionMovement?.sourcePocket?.id ?? null, pocketName: split.resolutionMovement?.sourcePocket?.name ?? null } : { type: "EXTERNAL" as const } }
+        : {}),
+    },
+  };
+};
+
 const findSubcategoryContext = (month: MonthRecord, subcategoryId: string) => {
   for (const category of month.categories) {
     const subcategory = category.subcategories.find((candidate) => candidate.id === subcategoryId);
@@ -102,8 +142,10 @@ export const mapExpenseHistory = (month: MonthRecord, movements: MovementHistory
         amount: decimalToNumber(movement.amount),
         description: movement.description ?? null,
         creditCardId: movement.creditCardId ?? null,
+        creditCardName: movement.creditCard?.name ?? null,
         category: null,
         subcategory: null,
+        ...mapExpenseSplit(movement),
       };
     }
 
@@ -121,8 +163,10 @@ export const mapExpenseHistory = (month: MonthRecord, movements: MovementHistory
       amount: decimalToNumber(movement.amount),
       description: movement.description ?? null,
       creditCardId: movement.creditCardId ?? null,
+      creditCardName: movement.creditCard?.name ?? null,
       category: context.category,
       subcategory: context.subcategory,
+      ...mapExpenseSplit(movement),
     };
   }),
 });

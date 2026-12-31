@@ -567,6 +567,7 @@ const createIntegrationDb = (
       },
     },
     creditCardStatementPaymentPurchase: { async count() { return 0; } },
+    cardPurchaseSplit: { async findMany() { return []; }, async count() { return 0; } },
     creditCardInstallment: { async count() { return 0; } },
   };
 

@@ -18,9 +18,10 @@ Goal (2026-11-26): reach a stable, frozen v1.0 to study, defend and include in a
 
 ### v1.1 (public roadmap, after v1.0)
 
-- Priority (2026-12-27): credit cards beyond the v1.0 basics. User: "de la 1.1 hay algo prioritario y es tarjeta de credito, hoy es muy basico y necesito mejorar, por ejemplo poder registrar gastos a x cuotas y poder saber cuantas cuotas he pagado, saber que ya page el mes y estoy a paz, cunto pago ese mes y demás".
+- [x] Priority (2026-12-27): credit cards beyond the v1.0 basics. User: "de la 1.1 hay algo prioritario y es tarjeta de credito, hoy es muy basico y necesito mejorar, por ejemplo poder registrar gastos a x cuotas y poder saber cuantas cuotas he pagado, saber que ya page el mes y estoy a paz, cunto pago ese mes y demás".
 - Recurring expenses and recurring incomes together.
 - Excel export last, so it includes the data added by the previous items.
+- Priorities among the items below are still to be decided by the user (2026-12-28: "tambien anotalo y ya luego decidimos prioridades").
 
 ## Inbox
 
@@ -28,11 +29,15 @@ Goal (2026-11-26): reach a stable, frozen v1.0 to study, defend and include in a
 - [x] Translate server error messages shown to the user (some arrive in English, e.g. "Insufficient funds for this pocket deposit.").
 - [x] Format money inputs as currency while typing (thousands separators as the user types, keeping the stored value exact). User report: "que lo campos de dinero, me gustaria que tenga formato de moneda a medida que se vaya copiando".
 - [x] Pockets screen: let each pocket collapse/expand its movements instead of always showing them, so the page stays short as movements accumulate. User report: "que en la pantalla de bolsillos pueda hacer wrap a cada bolsillo y no siempre esten los movimientos porque cuando ya llevo varios empieza a hacer largo esa pantalla".
-- [ ] Improve the credit-card screen and logic after reviewing its current capabilities and defining the desired changes.
+- [x] (PR #236: installments, item payments, redesigned screen) Improve the credit-card screen and logic after reviewing its current capabilities and defining the desired changes.
 - [ ] Recurring incomes.
 - [ ] Export data to Excel.
-- [ ] Credit-card statement payments: keep the original statement amount and track paid amount, remaining balance, payment status and payment date through non-expense financial movements (deferred decision; pairs with the credit-card improvement above).
-- [ ] RM-027 UI direction audit (issue #195): read-only, screen-by-screen UI diagnosis from a usage perspective (findings per screen plus a prioritized direction for later redesign work), done before any redesign. Checklist and scope live in `odd/tasks/rm027-ui-direction-audit.md`.
+- [x] (v1.0 PR #233; installments in PR #236) Credit-card statement payments: keep the original statement amount and track paid amount, remaining balance, payment status and payment date through non-expense financial movements (deferred decision; pairs with the credit-card improvement above).
+- [x] (done 2026-11-27) RM-027 UI direction audit (issue #195): read-only, screen-by-screen UI diagnosis from a usage perspective (findings per screen plus a prioritized direction for later redesign work), done before any redesign. Checklist and scope live in `odd/tasks/rm027-ui-direction-audit.md`.
+- [ ] Debts that move money. Today debts are a record only (no Movement, no effect on Disponible, subcategories or pockets). Idea: paying a debt I owe chooses the source like card installments (current month + subcategory, pocket, external); a payment I receive chooses where it goes (month income, pocket, external). Also missing: edit/delete debts and payments, payment dates in the list, totals "debo / me deben", optional due date, reject future payment dates. Define the rules with the user before code. User (2026-12-28): "Si, tambien anotalo y ya luego decidimos prioridades".
+- [ ] Credit-card look customization (low priority). User (2026-12-28): "me gustaria que la tarjeta se pudiera personalizar con el color y que tales pero bueno eso luego no es tan importante".
+- [ ] Credit-card technical follow-ups from PR #236 reviews: N+1 queries in statement history, sequential installment updates on pay-off (up to 120), a card-expense delete racing an uncommitted payment can still hit the foreign key, years below 100 in `Date.UTC`.
+- [ ] Production smoke test of a statement payment with installments once the first real installment purchase reaches a cutoff (recorded in PR #237).
 
 ### User reports — monthly-use review
 

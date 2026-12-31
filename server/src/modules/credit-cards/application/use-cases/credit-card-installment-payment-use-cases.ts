@@ -5,7 +5,7 @@ import type { CreditCardInstallmentRepository } from "../ports/credit-card-insta
 import type { CreditCardStatementRepository } from "../ports/credit-card-statement-repository.port.js";
 import type { InstallmentPaymentMark, InstallmentPaymentUnitOfWork } from "../ports/installment-payment.port.js";
 import { InstallmentPurchaseNotFoundError, toPurchaseView } from "./credit-card-installment-use-cases.js";
-import { CreditCardStatementNotFoundError, CreditCardStatementPaymentError, toStoredStatementView } from "./credit-card-use-cases.js";
+import { CreditCardStatementNotFoundError, CreditCardStatementPaymentError, PENDING_SPLIT_MESSAGE, toStoredStatementView } from "./credit-card-use-cases.js";
 
 import { todayInBogota } from "../../../../shared/business-date.js";
 
@@ -36,6 +36,9 @@ const INSTALLMENT_NOT_IN_STATEMENT_MESSAGE = "La cuota seleccionada no pertenece
 
 const INSTALLMENTS_INCOMPLETE_MESSAGE = "Las cuotas de este extracto se cobran completas: incluí todas las cuotas pendientes del corte.";
 const FUTURE_PAYMENT_MESSAGE = "La fecha del pago no puede ser futura.";
+
+
+const SPLIT_NOT_IN_STATEMENT_MESSAGE = "La parte pendiente seleccionada no pertenece a este extracto o ya se resolvió.";
 
 const hasDuplicates = (values: string[]) => new Set(values).size !== values.length;
 
@@ -69,12 +72,21 @@ export const createCreditCardInstallmentPaymentUseCases = ({
     if (input.purchaseMovementIds.length === 0 && input.installments.length === 0) throw new CreditCardValidationError(SELECT_ITEMS_MESSAGE);
     if (hasDuplicates(input.purchaseMovementIds)) throw new CreditCardValidationError("Hay compras repetidas en el pago.");
     if (hasDuplicates(input.installments.map((item) => item.installmentId))) throw new CreditCardValidationError("Hay cuotas repetidas en el pago.");
+    const pendingSplitRequests = input.pendingSplits ?? [];
+    if (hasDuplicates(pendingSplitRequests.map((item) => item.splitId))) throw new CreditCardValidationError("Hay partes pendientes repetidas en el pago.");
     const todayDay = businessToday(todayInstant);
     if (input.paidAt > todayDay) throw new CreditCardValidationError(FUTURE_PAYMENT_MESSAGE);
 
     await unitOfWork.run(async (transaction) => {
       const statement = await transaction.lockStatement(ownerId, statementId);
       if (!statement) throw new CreditCardStatementNotFoundError();
+
+      // S6/S8: a statement with the pending next-month part of a split purchase is paid only if this request resolves every such part.
+      const pendingSplits = await transaction.listPendingSplits(statement.creditCardId, statement.periodStart, statement.periodEnd);
+      const pendingIds = new Set(pendingSplits.map((split) => split.splitId));
+      if (pendingSplitRequests.some((item) => !pendingIds.has(item.splitId))) throw new CreditCardValidationError(SPLIT_NOT_IN_STATEMENT_MESSAGE);
+      const requestedIds = new Set(pendingSplitRequests.map((item) => item.splitId));
+      if (pendingSplits.some((split) => !requestedIds.has(split.splitId))) throw new CreditCardStatementPaymentError(PENDING_SPLIT_MESSAGE);
 
       let purchasesCents = 0;
       if (input.purchaseMovementIds.length > 0) {
@@ -113,6 +125,7 @@ export const createCreditCardInstallmentPaymentUseCases = ({
         marks.push({ installmentId: line.id, paidAt: input.paidAt, source: source.type, movementId });
       }
       if (marks.length > 0) await transaction.markInstallmentsPaid(marks);
+      for (const { splitId, source } of pendingSplitRequests) await transaction.resolveSplit({ splitId, source, paidAt: input.paidAt });
       if (input.purchaseMovementIds.length > 0) {
         await transaction.addPurchasesPayment(statement.id, { amount: purchasesCents / 100, paidAt: input.paidAt, movementIds: input.purchaseMovementIds });
       }
@@ -121,6 +134,7 @@ export const createCreditCardInstallmentPaymentUseCases = ({
     const updated = await statements.findByIdForOwner(ownerId, statementId);
     if (!updated) throw new CreditCardStatementNotFoundError();
     const lines = updated.includesInstallments ? await installments.listInstallmentsByCutoffs(updated.creditCardId, [updated.cutoffDate]) : [];
+    // The payment resolved every pending part of the statement, so none is left to list.
     return toStoredStatementView(updated, todayDay, lines, await statements.listPurchases(updated.creditCardId, updated.periodStart, updated.periodEnd));
   },
 

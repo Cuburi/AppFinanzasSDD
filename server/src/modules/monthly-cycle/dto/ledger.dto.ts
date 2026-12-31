@@ -12,10 +12,11 @@ export type MonthlyLedgerEntryView = {
   destination: { kind: "MONTH" | "SUBCATEGORY" | "POCKET" | "CASH" | "EXPENSE"; id: string | null };
   amount: number;
   balanceEffects: { availableMoney: number; cashBalance: number; subcategoryAvailable: number; pocketBalance: number };
-  metadata: { description: string | null; paymentMethod: "CASH" | "NON_CASH" | null; isSystemEvent: boolean };
+  metadata: { description: string | null; paymentMethod: "CASH" | "NON_CASH" | null; isSystemEvent: boolean; creditCardName: string | null };
 };
 
-export type MonthlyLedgerView = { monthId: string; status: MonthView["status"]; entries: MonthlyLedgerEntryView[] };
+/** `pendingSplitsAmount` (only while parts of last month's split purchases are pending) is deducted from Disponible on top of the entries' effects. */
+export type MonthlyLedgerView = { monthId: string; status: MonthView["status"]; entries: MonthlyLedgerEntryView[]; pendingSplitsAmount?: number };
 
 export const parseMonthlyLedgerQueryInput = (monthId: unknown, query: unknown): MonthlyLedgerQueryInput => {
   const normalizedMonthId = typeof monthId === "string" ? monthId.trim() : "";

@@ -30,8 +30,9 @@ export function DashboardActivationForm({ input, onChange, onSubmit, pending }: 
   );
 }
 
-export function DashboardOperationalSection({ activityContent, expenseContent, financialContent, month, primaryAction, quickActions, warnings }: {
+export function DashboardOperationalSection({ activityContent, alertContent, expenseContent, financialContent, month, primaryAction, quickActions, warnings }: {
   activityContent?: React.ReactNode;
+  alertContent?: React.ReactNode;
   expenseContent?: React.ReactNode;
   financialContent?: React.ReactNode;
   month: Month;
@@ -56,6 +57,7 @@ export function DashboardOperationalSection({ activityContent, expenseContent, f
           {quickActions ? <section aria-label="Acciones rápidas" className="dashboard-quick-actions">{quickActions}</section> : null}
         </div>
       </section>
+      {alertContent}
       <section aria-label="Tesorería del mes" className="dashboard-runway dashboard-top-grid">
         {financialContent ? <section aria-label="Resumen financiero" className="dashboard-availability-hero">{financialContent}</section> : null}
         {primaryAction ? <section aria-label="Próxima acción" className="dashboard-actions dashboard-primary-action"><p className="eyebrow">Próxima acción</p>{primaryAction}</section> : null}

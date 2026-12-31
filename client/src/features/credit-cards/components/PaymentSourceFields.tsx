@@ -21,19 +21,23 @@ export type PaymentSourceFieldsProps = {
   onChange: (draft: SourceDraft) => void;
   options: SourceOptions;
   problem: PocketProblem | undefined;
+  /** Restricts the offered sources (a pending next-month part of a purchase can only come from a pocket or be external). */
+  sourceTypes?: InstallmentPaymentSourceType[];
   warning: string | undefined;
 };
 
 /** Funding source of one item (S4): Mes actual + subcategoría, Bolsillo or Externo, with the balance before and after. */
-export const PaymentSourceFields = ({ disabled, draft, effect, item, missing, onChange, options, problem, warning }: PaymentSourceFieldsProps) => {
+export const PaymentSourceFields = ({ disabled, draft, effect, item, missing, onChange, options, problem, sourceTypes, warning }: PaymentSourceFieldsProps) => {
   const monthUnavailable = options.status === "ready" && !options.hasActiveMonth;
+  const offered = choices.filter((choice) => !sourceTypes || sourceTypes.includes(choice.type));
+  const monthAllowed = !sourceTypes || sourceTypes.includes("CURRENT_MONTH");
   const alternative = problem ? alternativePocket(item, problem, options.pockets) : null;
 
   return (
     <fieldset className="credit-card-source">
       <legend className="sr-only">{`Fuente de pago de ${item.subject}`}</legend>
       <div className="credit-card-seg">
-        {choices.map((choice) => (
+        {offered.map((choice) => (
           <label key={choice.type}>
             <input
               checked={draft.type === choice.type}
@@ -85,7 +89,7 @@ export const PaymentSourceFields = ({ disabled, draft, effect, item, missing, on
           </p>
           <p>Para seguir, elegí una de estas salidas:</p>
           <div className="credit-card-fixes">
-            {options.hasActiveMonth ? (
+            {options.hasActiveMonth && monthAllowed ? (
               <Button onClick={() => onChange({ ...emptySourceDraft(), type: "CURRENT_MONTH" })} type="button" variant="secondary">Pagarla con el mes actual</Button>
             ) : null}
             {alternative ? (
