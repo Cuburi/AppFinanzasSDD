@@ -27,6 +27,8 @@ Status: specification complete (S1–S10); implementation next.
 - S12 — Bolsillo is deducted when the purchase is registered. User choice: "Al registrar la compra (recomendada)" — "El bolsillo baja apenas cargás el gasto. Simple y coincide con cómo funciona hoy el gasto del mes." Externo changes no balance. Neither touches the month's Disponible or subcategories.
 - S13 — Included in this feature before the PR. User choice: "Ahora, en esta misma rama (recomendada)".
 
+- S14 — Card name on each expense. User: "No se si colocar en el gasto en caso de que sea por medio de tarjeta, cual tarjeta hizo el pago, a mi en lo personal no me afectaria porque solo tengo una pero aca haciendo la prueba que hay dos se me ocurrio". User choice: "Sí, en esta misma rama". Expense history and ledger rows of card expenses show the card name (also for inactive cards).
+
 ## Design notes (parent, 2026-12-29; the T1 worker confirms the monthly-cycle contracts before coding)
 
 - The purchase stays one `EXPENSE` `Movement` for the full amount with `creditCardId` in its month, so statements keep counting it once (S4, no credit-card statement change).
@@ -45,6 +47,7 @@ Status: specification complete (S1–S10); implementation next.
 - [x] T3 — S1, S3, S5, S6, S8, S10 — worker — UI: "Repartir entre meses" in the card expense form, commitment in the current month, pending banner and resolve flow in the next month, blocked closure/payment messages. Commit: —
 - [x] T4 — S11, S12, S9, S4 — worker — funding source Bolsillo/Externo on single-installment card purchases: server (record, delete with withdrawal, locks, history view, docs) and client (source choice in the card expense form, history label). Commit: —
 - [x] T5 — S3 — worker — optional next-month subcategory (server split + apply, client form + banner). Commit: —
+- [ ] T6 — S14 — worker — card name in expense history and ledger rows (server sends it, client shows it). Commit: —
 
 ## Log
 
@@ -70,4 +73,4 @@ Status: specification complete (S1–S10); implementation next.
 - L18 — User: "Okay para hacer la prueba preparame la bd, no importa si la reseteas es dev entonces todo ok, si quieres la borras y la dejas preparada para las pruebas". Dev reset (`pnpm db:dev:reset`) + `pnpm db:dev:seed` (December 2026, Disponible $1.570.300) + scenarios through the module services: card "Mastercard Davivienda" (corte 20, pago 5) with "Audífonos (repartida, extracto cerrado)" $100.000 split 50/50 dated Dec 10 and "Mercado Éxito" $80.000 (closed statement Dec 20: $180.000 with a $50.000 pending part); Visa "Zapatos (repartida)" $180.000 split 90/90 (pending in January); "Bicicleta (desde bolsillo)" $300.000 from Fondo de emergencia (pocket $800.000 after); "Regalo (plata externa)" $150.000. December Disponible $1.350.300 (only the current parts count); Visa in-progress cycle $630.000 (full amounts).
 - L19 — User testing "Repartir": "Ahm con la prueba de crear un gasto en repartir , me exige la subcategoria para el proximo mes y no creo que se deba porque puede ser un gasto sin categoria del proximo mes". S3 rewritten: the next-month subcategory is optional; applying without one records an uncategorized expense. T5 opened.
 - L20 — T5 (worker): next-month subcategory optional on split (omitted/null = uncategorized); apply resolves explicit subcategory → explicit null → mapped month subcategory → uncategorized (removed the 400 that required one); funding service accepts a null subcategory for CURRENT_MONTH; client "Sin categoría" default in the form and the banner, history "(Sin categoría)". RED: server 6, client 5. Parent checks: server tsc 0, unit 480/480; client tsc 0, vitest 426/426; worker postgres split 2/2 and resolution 2/2 in disposable schemas, none left.
-
+- L21 — User suggestion while testing with two cards (S14). Confirmed in code: expenses store `creditCardId` and the history can filter by card, but rows do not show the card name. Decision: show it, in this branch. T6 opened.
